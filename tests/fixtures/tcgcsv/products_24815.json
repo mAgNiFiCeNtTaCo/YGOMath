@@ -1,0 +1,46 @@
+{
+ "totalItems": 7,
+ "success": true,
+ "errors": [],
+ "results": [
+  {"productId": 711263, "name": "Beyond the Brave Booster Box [1st Edition]", "cleanName": "Beyond the Brave Booster Box 1st Edition",
+   "categoryId": 2, "groupId": 24815, "modifiedOn": "2026-10-27T20:49:26.153",
+   "presaleInfo": {"isPresale": false, "releasedOn": "2026-10-09T00:00:00", "note": null},
+   "extendedData": [
+    {"name": "Description", "displayName": "Description", "value": "Each Box contains 24 Beyond the Brave Booster Packs."},
+    {"name": "UPC", "displayName": "UPC", "value": "083717872719"}]},
+  {"productId": 711264, "name": "Beyond the Brave Booster Pack [1st Edition]", "cleanName": "Beyond the Brave Booster Pack 1st Edition",
+   "categoryId": 2, "groupId": 24815, "modifiedOn": "2026-10-27T20:49:26.153",
+   "presaleInfo": {"isPresale": false, "releasedOn": "2026-10-09T00:00:00", "note": null},
+   "extendedData": [
+    {"name": "Description", "displayName": "Description", "value": "Each pack contains 9 cards."}]},
+  {"productId": 725351, "name": "Beyond the Brave Tuck Box (Retail Exclusive)", "cleanName": "Beyond the Brave Tuck Box Retail Exclusive",
+   "categoryId": 2, "groupId": 24815, "modifiedOn": "2026-10-27T20:49:26.153",
+   "presaleInfo": {"isPresale": false, "releasedOn": "2026-10-09T00:00:00", "note": null},
+   "extendedData": [
+    {"name": "Description", "displayName": "Description", "value": "4 packs and a token."}]},
+  {"productId": 711265, "name": "Beyond the Brave Booster Box Case [1st Edition]", "cleanName": "Beyond the Brave Booster Box Case 1st Edition",
+   "categoryId": 2, "groupId": 24815, "modifiedOn": "2026-10-27T20:49:26.153",
+   "presaleInfo": {"isPresale": false, "releasedOn": "2026-10-09T00:00:00", "note": null},
+   "extendedData": [
+    {"name": "Description", "displayName": "Description", "value": "12 boxes."}]},
+  {"productId": 719864, "name": "The Great Gallant Bandit", "cleanName": "The Great Gallant Bandit",
+   "categoryId": 2, "groupId": 24815, "modifiedOn": "2026-10-09T04:10:22.04",
+   "presaleInfo": {"isPresale": false, "releasedOn": "2026-10-09T00:00:00", "note": null},
+   "extendedData": [
+    {"name": "Number", "displayName": "Number", "value": "BETB-EN027"},
+    {"name": "Rarity", "displayName": "Rarity", "value": "Secret Rare"}]},
+  {"productId": 719900, "name": "Red-Eyes Black Dragon Exceed (Starlight Rare)", "cleanName": "Red Eyes Black Dragon Exceed Starlight Rare",
+   "categoryId": 2, "groupId": 24815, "modifiedOn": "2026-10-09T04:10:22.04",
+   "presaleInfo": {"isPresale": false, "releasedOn": "2026-10-09T00:00:00", "note": null},
+   "extendedData": [
+    {"name": "Number", "displayName": "Number", "value": "BETB-EN001"},
+    {"name": "Rarity", "displayName": "Rarity", "value": "Starlight Rare"}]},
+  {"productId": 719950, "name": "A Common Nobody Sells", "cleanName": "A Common Nobody Sells",
+   "categoryId": 2, "groupId": 24815, "modifiedOn": "2026-10-09T04:10:22.04",
+   "presaleInfo": {"isPresale": false, "releasedOn": "2026-10-09T00:00:00", "note": null},
+   "extendedData": [
+    {"name": "Number", "displayName": "Number", "value": "BETB-EN099"},
+    {"name": "Rarity", "displayName": "Rarity", "value": "Common"}]}
+ ]
+}

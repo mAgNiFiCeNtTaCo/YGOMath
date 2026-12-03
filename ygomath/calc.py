@@ -1,0 +1,1928 @@
+"""YGOMath maths module: every number the app shows is worked out here.
+
+Rules (CONTRACT.md section 1):
+- Money is whole cents (int). Rates are basis points (800 = 8%). Chances are floats 0..1.
+- Every fee is rounded to the cent on its own, per order, the way a receipt shows it.
+- Simulations use random.Random(seed): the same inputs give the same answer.
+- Nothing here returns NaN or Infinity: every division is guarded.
+
+Standard library only.
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+from collections import Counter
+from dataclasses import dataclass, field, fields, asdict
+from pathlib import Path
+
+DEFAULT_RUNS = 10000
+DEFAULT_SEED = 20261202
+BREAK_EVEN_RUNS = 2000
+HISTOGRAM_BINS = 20
+MAX_CENTS = 100_000_000          # $1,000,000: no single field goes above this
+MAX_PACKS = 5000                 # packs in one rip (a 12-box case is 288)
+MAX_SHOW_PACKS = 2 * MAX_PACKS   # packs opened in one simulated show, stock and extra packs together
+                                 # (twice the stock limit, so a full stock can still finish its last run)
+MAX_RUNS = 100_000
+MIN_CHANCE = 1e-6                # smallest hit chance per pack the maths works with (0.0001%)
+BREAK_EVEN_SCAN_MAX = 2000       # cents below the bisection result that break-even checks at most
+_DEFAULTS_PATH = Path(__file__).with_name("defaults.json")
+
+GAMBLING_POLICY_URL = ("https://help.whatnot.com/hc/en-us/articles/4410443596813-"
+                       "Gambling-and-Purchase-Based-Prize-Policy")
+BREAKS_POLICY_URL = "https://help.whatnot.com/hc/en-us/articles/34107485220237-Card-Breaks-Policy"
+
+
+# --------------------------------------------------------------------------- validation
+
+class ValidationError(ValueError):
+    """A bad input, said in plain words. `field` is the key it belongs to (may be None)."""
+
+    def __init__(self, message, field=None):
+        super().__init__(message)
+        self.field = field
+
+
+def _is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _whole(v, label, key=None):
+    """Return v as an int, or complain. 24.0 counts as 24; 24.5, True, '24' do not."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ValidationError(f"{label} must be a whole number.", key)
+    if isinstance(v, float):
+        if not math.isfinite(v) or v != int(v):
+            raise ValidationError(f"{label} must be a whole number.", key)
+        v = int(v)
+    return v
+
+
+def _cents(v, label, key=None, minimum=0, maximum=MAX_CENTS):
+    v = _whole(v, label, key)
+    if v < 0:
+        raise ValidationError(f"{label} can't be negative.", key)
+    if v < minimum:
+        raise ValidationError(f"{label} must be at least {fmt_money(minimum)}.", key)
+    if v > maximum:
+        raise ValidationError(f"{label} can't be more than {fmt_money(maximum)}.", key)
+    return v
+
+
+def _count(v, label, key=None, minimum=1, maximum=MAX_PACKS):
+    v = _whole(v, label, key)
+    if v < minimum:
+        if minimum == 0:
+            raise ValidationError(f"{label} can't be negative.", key)
+        raise ValidationError(f"{label} must be a whole number, {minimum} or more.", key)
+    if v > maximum:
+        raise ValidationError(f"{label} can't be more than {maximum:,}.", key)
+    return v
+
+
+def _bps(v, label, key=None):
+    v = _whole(v, label, key)
+    if v < 0 or v > 10000:
+        raise ValidationError(f"{label} must be between 0% and 100%.", key)
+    return v
+
+
+def _prob(v, label, key=None, open_interval=False):
+    if not _is_number(v):
+        raise ValidationError(f"{label} must be a number.", key)
+    v = float(v)
+    if open_interval:
+        if not 0.0 < v < 1.0:
+            raise ValidationError(f"{label} must be more than 0% and less than 100%.", key)
+    elif not 0.0 <= v <= 1.0:
+        raise ValidationError(f"{label} must be between 0% and 100%.", key)
+    return v
+
+
+def _decimal(v, label, key=None, minimum=1.0, maximum=1000.0):
+    if not _is_number(v):
+        raise ValidationError(f"{label} must be a number.", key)
+    v = float(v)
+    if v < minimum:
+        raise ValidationError(f"{label} must be {minimum:g} or more.", key)
+    if v > maximum:
+        raise ValidationError(f"{label} can't be more than {maximum:g}.", key)
+    return v
+
+
+def fmt_money(cents):
+    """1234 -> '$12.34', -5 -> '-$0.05'. For messages and summaries only."""
+    cents = int(round(cents))
+    sign = "-" if cents < 0 else ""
+    cents = abs(cents)
+    return f"{sign}${cents // 100:,}.{cents % 100:02d}"
+
+
+def _fmt_pct(p):
+    """0.183 -> '18%'; small non-zero chances show one decimal or 'under 0.1%'."""
+    if p <= 0:
+        return "0%"
+    if p >= 1:
+        return "100%"
+    x = p * 100
+    if x < 0.1:
+        return "under 0.1%"
+    if x < 10:
+        return f"{x:.1f}%"
+    if x > 99.9:
+        return "over 99.9%"
+    return f"{x:.1f}%" if x > 99 else f"{x:.0f}%"
+
+
+# --------------------------------------------------------------------------- rounding + fees
+
+def pct(amount_cents, bps):
+    """amount x rate, rounded half up to the cent. For non-negative amounts."""
+    return (amount_cents * bps + 5000) // 10000
+
+
+def load_defaults():
+    """The contents of defaults.json (fee defaults with sources, price guess, hit tiers)."""
+    with open(_DEFAULTS_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+_FEE_LABELS = {
+    "commission_bps": "Commission",
+    "commission_cap_cents": "The commission cap",
+    "processing_bps": "Payment processing",
+    "processing_fixed_cents": "The processing fixed fee",
+    "fee_tax_bps": "Sales tax on the processing fee",
+    "buyer_tax_bps": "Buyer's sales tax",
+    "buyer_shipping_cents": "Shipping the buyer pays",
+    "seller_shipping_cents": "Shipping you pay",
+    "supplies_cents": "Supplies per shipment",
+    "giveaway_label_cents": "The giveaway label",
+    "cancel_fee_bps": "The cancellation fee percent",
+    "cancel_fee_min_cents": "The cancellation fee minimum",
+}
+
+
+@dataclass
+class FeeSettings:
+    commission_bps: int = 800
+    commission_cap_cents: int = 150000
+    processing_bps: int = 290
+    processing_fixed_cents: int = 30
+    fixed_fee_mode: str = "per_order"
+    fee_tax_bps: int = 660
+    buyer_tax_bps: int = 825
+    buyer_shipping_cents: int = 447
+    seller_shipping_cents: int = 0
+    supplies_cents: int = 0
+    giveaway_label_cents: int = 447
+    checked_on: str = "2026-12-02"
+    fee_check_days: int = 30
+    # Not in CONTRACT.md's list (added, see specs/REPORT-calc.md): a seller-caused cancellation.
+    cancel_fee_bps: int = 300
+    cancel_fee_min_cents: int = 300
+
+    def __post_init__(self):
+        for key, label in _FEE_LABELS.items():
+            v = getattr(self, key)
+            setattr(self, key, _bps(v, label, key) if key.endswith("_bps") else _cents(v, label, key))
+        if self.fixed_fee_mode not in ("per_order", "per_buyer"):
+            raise ValidationError("Fixed fee must be charged 'per_order' or 'per_buyer'.", "fixed_fee_mode")
+        if not isinstance(self.checked_on, str):
+            raise ValidationError("Fees last checked must be a date like 2026-12-02.", "checked_on")
+        self.fee_check_days = _count(self.fee_check_days, "The fee reminder (days)", "fee_check_days",
+                                     minimum=1, maximum=3650)
+
+    @classmethod
+    def from_dict(cls, d):
+        """Build from a dict; missing keys take the defaults, unknown keys are ignored."""
+        if d is None:
+            return cls()
+        if isinstance(d, cls):
+            return d
+        if not isinstance(d, dict):
+            raise ValidationError("Fee settings must be a set of named values.", "fees")
+        names = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in names})
+
+    def to_dict(self):
+        return asdict(self)
+
+
+def default_fees():
+    """FeeSettings from defaults.json (falls back to the built-in values if the file is missing)."""
+    try:
+        raw = load_defaults().get("fees", {})
+        return FeeSettings.from_dict({k: v.get("value") for k, v in raw.items() if isinstance(v, dict)})
+    except (OSError, ValueError):
+        return FeeSettings()
+
+
+def _fees(fees):
+    return fees if isinstance(fees, FeeSettings) else FeeSettings.from_dict(fees)
+
+
+def _order_parts(item, f, first):
+    """(commission, processing, fee_tax, buyer_paid) for one order. No validation: hot path."""
+    cap = f.commission_cap_cents
+    commission = pct(min(item, cap) if cap else item, f.commission_bps)
+    buyer_paid = item + pct(item, f.buyer_tax_bps)
+    if first:
+        buyer_paid += f.buyer_shipping_cents + pct(f.buyer_shipping_cents, f.buyer_tax_bps)
+    processing = pct(buyer_paid, f.processing_bps)
+    if first or f.fixed_fee_mode == "per_order":
+        processing += f.processing_fixed_cents
+    return commission, processing, pct(processing, f.fee_tax_bps), buyer_paid
+
+
+def order_fees(item_cents, fees, first_in_shipment=True):
+    """Whatnot's fees on ONE order (one pack won, one run, one slot).
+
+    first_in_shipment: the buyer's first purchase of the show, which carries the shipping charge.
+    seller_keeps does not take off the seller's own shipping or supplies: formats count those per shipment.
+    """
+    f = _fees(fees)
+    item = _cents(item_cents, "Sale price", "item_cents", minimum=1)
+    commission, processing, fee_tax, buyer_paid = _order_parts(item, f, bool(first_in_shipment))
+    total = commission + processing + fee_tax
+    return {
+        "commission_cents": commission,
+        "processing_cents": processing,
+        "fee_tax_cents": fee_tax,
+        "total_fees_cents": total,
+        "buyer_paid_cents": buyer_paid,
+        "seller_keeps_cents": item - total,
+    }
+
+
+def shipment_fees(item_cents_list, fees):
+    """One buyer, several orders in one show. The first item carries the shipping charge."""
+    f = _fees(fees)
+    if not isinstance(item_cents_list, (list, tuple)) or not item_cents_list:
+        raise ValidationError("A shipment needs at least one sale price.", "item_cents_list")
+    rows = [order_fees(item, f, i == 0) for i, item in enumerate(item_cents_list)]
+    out = {k: sum(r[k] for r in rows) for k in rows[0]}
+    out["items_cents"] = sum(item_cents_list)
+    out["orders"] = len(rows)
+    out["seller_shipping_cents"] = f.seller_shipping_cents
+    out["supplies_cents"] = f.supplies_cents
+    out["seller_keeps_after_shipment_costs_cents"] = (
+        out["seller_keeps_cents"] - f.seller_shipping_cents - f.supplies_cents)
+    out["rows"] = rows
+    return out
+
+
+# --------------------------------------------------------------------------- inventory
+
+def batch_cost(price_paid_cents, tax_paid_cents, shipping_in_cents, quantity, packs_per_unit):
+    """What a batch cost in total and per pack (per pack rounded half up, for display)."""
+    price = _cents(price_paid_cents, "Price paid", "price_paid_cents")
+    tax = _cents(tax_paid_cents, "Sales tax paid", "tax_paid_cents")
+    ship = _cents(shipping_in_cents, "Shipping paid", "shipping_in_cents")
+    qty = _count(quantity, "Quantity", "quantity", maximum=100_000)
+    ppu = _count(packs_per_unit, "Packs per box", "packs_per_unit", maximum=100_000)
+    total = price + tax + ship
+    packs = qty * ppu
+    return {
+        "total_cost_cents": total,
+        "packs": packs,
+        "cost_per_pack_cents": (2 * total + packs) // (2 * packs),
+    }
+
+
+def _batch_ctx(batch):
+    """Pull what the formats need out of a batch dict: exact cost per pack, packs available, names."""
+    if not isinstance(batch, dict):
+        raise ValidationError("Pick a batch first.", "batch_id")
+    if batch.get("price_paid_cents") is not None and batch.get("quantity") is not None:
+        bc = batch_cost(batch.get("price_paid_cents"), batch.get("tax_paid_cents") or 0,
+                        batch.get("shipping_in_cents") or 0, batch.get("quantity"),
+                        batch.get("packs_per_unit"))
+        total, packs = bc["total_cost_cents"], bc["packs"]
+        cpp = total / packs
+    elif batch.get("total_cost_cents") is not None and batch.get("packs"):
+        total = _cents(batch["total_cost_cents"], "Batch cost", "total_cost_cents")
+        packs = _count(batch["packs"], "Packs in the batch", "packs", maximum=10_000_000)
+        cpp = total / packs
+    elif batch.get("cost_per_pack_cents") is not None:
+        cpp = float(_cents(batch["cost_per_pack_cents"], "Cost per pack", "cost_per_pack_cents"))
+        packs = _count(batch.get("packs") or batch.get("packs_left") or 1, "Packs in the batch", "packs",
+                       maximum=10_000_000)
+    else:
+        raise ValidationError("This batch has no price paid yet.", "batch_id")
+    left = batch.get("packs_left")
+    available = packs if left is None else _count(left, "Packs left", "packs_left", minimum=0,
+                                                  maximum=10_000_000)
+    ppu = batch.get("packs_per_unit")
+    return {
+        "cpp": cpp,
+        "cpp_cents": int(cpp + 0.5),
+        "available": available,
+        "packs_per_unit": ppu if isinstance(ppu, int) and not isinstance(ppu, bool) and ppu >= 1 else None,
+        "name": str(batch.get("name") or batch.get("set_code") or "this batch"),
+    }
+
+
+# --------------------------------------------------------------------------- hit model
+
+def _geometric_hits(rng, p, n):
+    """Packs 0..n-1 that get a hit when each gets one with chance p on its own.
+
+    Jumps straight to the next hit (geometric gaps: floor(log U / log(1 - p)) packs without one).
+    Kept in floats until the comparison with n, so a tiny p gives a huge gap, never int(infinity).
+    """
+    step = math.log1p(-p) if p < 1.0 else -math.inf
+    if step == 0.0:                       # p too small to ever show up in n packs
+        return
+    i = math.log(1.0 - rng.random()) / step
+    while i < n:
+        i = int(i)
+        yield i
+        i += 1 + math.log(1.0 - rng.random()) / step
+
+
+@dataclass
+class HitModel:
+    """Where the hits sit in a box.
+
+    fixed:   [(rarity, count)] placed in that many random packs of every box (no pack twice per rarity;
+             when `exclusive`, no pack twice across rarities either: one foil slot per pack).
+    every:   hits that every pack holds (a count at or above the box size); makes the chance 100%.
+    chances: [(rarity, p)] an independent chance in every pack (Konami's own slot odds, as in Rarity
+             Collection, where several upgrade slots mean two hits in one pack can happen; or a typed rate).
+    slot_chances: [(rarity, p)] the fraction left over from a per-box count (Starlight 0.31 a box), which
+             comes out of the same one foil slot as the fixed hits (core sets, Maze, 60-card sets). Such a
+             hit only goes into a pack that holds no fixed hit, and only one per pack, with the chance per
+             free pack scaled up to p * n / (n - k) (k fixed hits in n packs) so the average stays p a
+             pack. When that can't fit (no free pack, the scaled chances add up past 100%, `every` hits,
+             or fixed hits sharing packs) they fall back to independent chances.
+    """
+    packs_per_box: int | None = None
+    fixed: list = field(default_factory=list)
+    chances: list = field(default_factory=list)
+    slot_chances: list = field(default_factory=list)
+    every: int = 0
+    exclusive: bool = True
+    manual: bool = False
+    used: list = field(default_factory=list)
+    unconfirmed: list = field(default_factory=list)
+    no_data: list = field(default_factory=list)
+    warning: str | None = None
+
+    @property
+    def usable(self):
+        return self.warning is None
+
+    @property
+    def box_size(self):
+        return self.packs_per_box or 24
+
+    def _free_slot_chance(self):
+        """Chance that a pack with no fixed hit gets a foil-slot hit, or None when the one-slot rule
+        can't hold (see the class note) and slot_chances act as independent chances instead."""
+        if not self.slot_chances or not self.exclusive or self.every:
+            return None
+        n = self.box_size
+        k = sum(c for _, c in self.fixed)
+        if k >= n:
+            return None
+        q = sum(p for _, p in self.slot_chances) * n / (n - k)
+        return q if q <= 1.0 else None
+
+    def _no_chance_hit(self):
+        """Chance that a pack with no fixed hit holds no chance-based hit either."""
+        q = 1.0
+        for _, p in self.chances:
+            q *= 1.0 - p
+        slot = self._free_slot_chance()
+        if slot is not None:
+            q *= 1.0 - slot
+        else:
+            for _, p in self.slot_chances:
+                q *= 1.0 - p
+        return q
+
+    def hits_per_pack(self):
+        """Average number of hits in one pack (a pack with two counts twice)."""
+        n = self.box_size
+        return (self.every + sum(c for _, c in self.fixed) / n + sum(p for _, p in self.chances)
+                + sum(p for _, p in self.slot_chances))
+
+    def _no_fixed_hit_in_first(self, t):
+        """Chance that none of the first t packs of a fresh box holds a fixed hit."""
+        if self.every:
+            return 1.0 if t == 0 else 0.0
+        n = self.box_size
+        if t > n:
+            return 0.0 if self.fixed else 1.0
+        counts = [sum(c for _, c in self.fixed)] if self.exclusive else [c for _, c in self.fixed]
+        out = 1.0
+        for c in counts:
+            if c:
+                out *= math.comb(n - t, c) / math.comb(n, c)
+        return out
+
+    def per_pack_chance(self):
+        """Average chance that a pack holds at least one hit."""
+        return min(1.0, max(0.0, 1.0 - self._no_fixed_hit_in_first(1) * self._no_chance_hit()))
+
+    def expected_packs_to_hit(self):
+        """Average packs opened until the first hit, starting on a fresh box. None when there is no hit.
+
+        Chances only: 1/p. k hits fixed in a box of n: (n+1)/(k+1). Mixed: the exact sum of
+        P(no hit in the first t packs).
+        """
+        if self.every:
+            return 1.0
+        miss = self._no_chance_hit()
+        if not self.fixed:
+            return None if miss >= 1.0 else 1.0 / (1.0 - miss)
+        return sum(miss ** t * self._no_fixed_hit_in_first(t) for t in range(self.box_size + 1))
+
+    def new_box(self, rng):
+        """One box: a list with the number of hits in each pack."""
+        return self.box_maker()(rng)
+
+    def box_maker(self):
+        """A fast new_box for a simulation: what doesn't change from box to box is worked out once."""
+        n, every, packs = self.box_size, self.every, range(self.box_size)
+        k = sum(c for _, c in self.fixed)
+        placed = ([k] if k else []) if self.exclusive else [c for _, c in self.fixed]
+        slot = self._free_slot_chance()
+        free_n = n - k
+        independent = [p for _, p in self.chances]
+        if slot is None:
+            independent += [p for _, p in self.slot_chances]
+
+        def new_box(rng):
+            box = [every] * n
+            for c in placed:
+                for i in rng.sample(packs, c):
+                    box[i] += 1
+            if slot is not None:
+                # one foil slot: a chance hit only lands in a pack the fixed hits left empty
+                picks = list(_geometric_hits(rng, slot, free_n))
+                if picks:                     # most boxes get none: only then list the empty packs
+                    free = [i for i in packs if not box[i]]
+                    for j in picks:
+                        box[free[j]] += 1
+            for p in independent:
+                for i in _geometric_hits(rng, p, n):
+                    box[i] += 1
+            return box
+        return new_box
+
+    def to_dict(self):
+        ppc = self.per_pack_chance() if self.usable else None
+        exp = self.expected_packs_to_hit() if self.usable else None
+        return {
+            "packs_per_box": self.packs_per_box,
+            "fixed": [{"rarity": r, "per_box": c} for r, c in self.fixed],
+            "chances": [{"rarity": r, "per_pack": round(p, 6)} for r, p in self.chances],
+            "foil_slot_chances": [{"rarity": r, "per_pack": round(p, 6)} for r, p in self.slot_chances],
+            "one_foil_slot": self._free_slot_chance() is not None,
+            "manual": self.manual,
+            "rarities_used": list(self.used),
+            "unconfirmed": list(self.unconfirmed),
+            "no_data": list(self.no_data),
+            "per_pack_chance": None if ppc is None else round(ppc, 6),
+            "expected_packs_to_hit": None if exp is None else round(exp, 4),
+            "warning": self.warning,
+        }
+
+
+def _norm(name):
+    return " ".join(str(name).replace("’", "'").replace("‘", "'").lower().split())
+
+
+def hit_model(entry_rarities, chosen_rarities, packs_per_box, manual_per_pack=None):
+    """Build the hit model for the chosen rarities of one product.
+
+    A row's per-box count is used when it has one (whole part placed in random packs of every box, the
+    fraction left over becomes a chance per pack). Exception: a row marked confirmed with a per-pack
+    chance between 0 and 1 is Konami's own slot odds, so it stays an independent chance per pack.
+    A manual chance (0 < p < 1) replaces the data.
+    """
+    n = None
+    if packs_per_box is not None:
+        n = _count(packs_per_box, "Packs per box", "packs_per_box", maximum=100_000)
+    if manual_per_pack is not None:
+        p = _prob(manual_per_pack, "Your chance of a hit per pack", "manual_per_pack", open_interval=True)
+        if p < MIN_CHANCE:
+            raise ValidationError("That chance is too small to work with: type at least 0.0001%.",
+                                  "manual_per_pack")
+        model = HitModel(packs_per_box=n, chances=[("Your own rate", p)], manual=True, used=["Your own rate"])
+        _guard_chance(model)              # the same 0%-or-100% check as the data below
+        if not model.usable:
+            raise ValidationError("Your own chance of a hit per pack must be more than 0% and less than "
+                                  "100%.", "manual_per_pack")
+        return model
+
+    model = HitModel(packs_per_box=n)
+    rows = {}
+    for row in entry_rarities or []:
+        if isinstance(row, dict) and row.get("rarity") is not None:
+            rows.setdefault(_norm(row["rarity"]), []).append(row)
+    seen = set()
+    for name in chosen_rarities or []:
+        key = _norm(name)
+        if key in seen or key not in rows:
+            continue
+        seen.add(key)
+        chosen = None
+        for row in rows[key]:                       # a name listed twice: the first row with a number
+            pb, pp = row.get("per_box"), row.get("per_pack")
+            pb = float(pb) if _is_number(pb) and pb >= 0 else None
+            pp = float(pp) if _is_number(pp) and 0 <= pp <= 1 else None
+            if pb is not None and n is None:
+                pb = None
+            if pb is not None or pp is not None:
+                chosen = (row, pb, pp)
+                break
+        label = str(rows[key][0]["rarity"])
+        if chosen is None:
+            model.no_data.append(label)
+            continue
+        row, pb, pp = chosen
+        official_odds = bool(row.get("confirmed")) and pp is not None and 0.0 < pp < 1.0
+        if pb is not None and not official_odds:
+            whole = int(pb)
+            frac = pb - whole
+            if whole >= n:
+                model.every += whole // n
+                whole = whole % n
+            if whole:
+                model.fixed.append((label, whole))
+            if frac / n >= MIN_CHANCE:      # smaller chances are too small to work with: left out
+                model.slot_chances.append((label, min(frac / n, 1.0)))
+        elif pp >= 1.0:
+            model.every += 1
+        elif pp >= MIN_CHANCE:              # smaller chances are too small to work with: left out
+            model.chances.append((label, pp))
+        model.used.append(label)
+        if not row.get("confirmed"):
+            model.unconfirmed.append(label)
+
+    if n is not None and sum(c for _, c in model.fixed) > n:
+        model.exclusive = False          # more fixed hits than packs: they have to share packs
+    if not model.used:
+        if model.no_data:
+            model.warning = ("No pull rate is known for " + ", ".join(model.no_data)
+                             + " in this set. Type your own chance of a hit per pack.")
+        else:
+            model.warning = ("This set has no pull-rate data for the rarities you picked. "
+                             "Type your own chance of a hit per pack.")
+    else:
+        _guard_chance(model)
+    return model
+
+
+def _guard_chance(model):
+    """Set model.warning when the chance a pack holds a hit is 0% (or too small to work with) or 100%."""
+    p = model.per_pack_chance()
+    if p < MIN_CHANCE:
+        model.warning = ("The pull rates for the rarities you picked come to 0% (or less than 0.0001% a "
+                         "pack). Type your own chance of a hit per pack.")
+    elif p >= 1.0:
+        model.warning = ("Every pack of this product holds one of the rarities you picked, so there is "
+                         "nothing to chase. Pick rarer ones, or type your own chance of a hit per pack.")
+
+
+def simulate_packs_to_hit(model, sims=10000, seed=DEFAULT_SEED, target_hits=1):
+    """Packs opened until `target_hits` hits, each time from a fresh box. A list of `sims` counts."""
+    if not model.usable:
+        raise ValidationError(model.warning, "manual_per_pack")
+    rng = random.Random(seed)
+    new_box = model.box_maker()
+    out = []
+    for _ in range(sims):
+        got = opened = 0
+        while got < target_hits:
+            for h in new_box(rng):
+                opened += 1
+                got += h
+                if got >= target_hits:
+                    break
+        out.append(opened)
+    return out
+
+
+# --------------------------------------------------------------------------- format specs
+
+def _p(key, label, help_, type_, default=None, minimum=None, maximum=None, choices=None):
+    return {"key": key, "label": label, "help": help_, "type": type_, "default": default,
+            "min": minimum, "max": maximum, "choices": choices}
+
+
+def _price_params(prefix, what):
+    return [
+        _p(f"{prefix}_low_cents", f"Low price per {what}", f"A slow moment: the least a {what} goes for. "
+           "Leave empty for the starting guess; the note under the result says which price it used.", "cents", None, 1, MAX_CENTS),
+        _p(f"{prefix}_typical_cents", f"Typical price per {what}", f"What a {what} usually goes for. "
+           "Leave empty for the starting guess: your own sale prices once History has 5, otherwise 130% "
+           "of the market price per pack (or of your cost when no price is saved).", "cents", None, 1, MAX_CENTS),
+        _p(f"{prefix}_high_cents", f"High price per {what}", f"A good moment: the most a {what} goes for. "
+           "Leave empty for the starting guess; the note under the result says which price it used.", "cents", None, 1, MAX_CENTS),
+    ]
+
+
+def _extras():
+    return [
+        _p("giveaways", "Giveaways", "How many giveaways you run during this rip.", "int", 0, 0, 1000),
+        _p("giveaway_prize_cents", "Prize cost per giveaway", "What each prize cost you. Leave empty to "
+           "use your cost of one pack.", "cents", None, 0, MAX_CENTS),
+        _p("giveaway_bundled_bps", "Winners who also bought", "Share of giveaway winners who also bought "
+           "something, so the prize rides in their package and needs no label of its own. 50% is a guess.",
+           "bps", 5000, 0, 10000),
+        _p("refund_bps", "Orders refunded", "Share of orders you end up refunding. You lose the product "
+           "and the processing fee, and give back the buyer's shipping.", "bps", 0, 0, 10000),
+        _p("promo_cents", "Promotion spend", "What you pay Whatnot to promote or boost this show.",
+           "cents", 0, 0, MAX_CENTS),
+    ]
+
+
+def _hit_params():
+    tiers = _hit_tiers()
+    return [
+        _p("hit_tier", "What counts as a hit", "; ".join(f"{t['name']}: {t['help']}" for t in tiers),
+           "choice", "secret_up", choices=[t["id"] for t in tiers]),
+        _p("hit_rarities", "Or pick the rarities yourself", "A list of this set's rarity names. When it "
+           "isn't empty it replaces the choice above.", "rarities", []),
+        _p("manual_per_pack", "Your own chance of a hit per pack", "Only needed when the set has no pull "
+           "rates (or to overrule them). Example: 1 pack in 12 is 0.0833.", "prob", None, 0, 1),
+        _p("target_hits", "Hits needed", "How many hits end the run.", "int", 1, 1, 100),
+    ]
+
+
+_FALLBACK_TIERS = [
+    {"id": "ultra_up", "name": "Ultra and up", "help": "Ultra, Secret, Starlight and rarer.",
+     "rarities": ["Ultra Rare", "Secret Rare", "Starlight Rare", "Collector's Rare",
+                  "Quarter Century Secret Rare", "Prismatic Secret Rare"]},
+    {"id": "secret_up", "name": "Secret and up", "help": "Secret, Starlight and rarer.",
+     "rarities": ["Secret Rare", "Starlight Rare", "Collector's Rare", "Quarter Century Secret Rare",
+                  "Prismatic Secret Rare"]},
+    {"id": "chase", "name": "Chase only", "help": "Starlight, Collector's, Quarter Century Secret.",
+     "rarities": ["Starlight Rare", "Collector's Rare", "Quarter Century Secret Rare"]},
+]
+_tiers_cache = None
+
+
+def _hit_tiers():
+    global _tiers_cache
+    if _tiers_cache is None:
+        try:
+            tiers = load_defaults().get("hit_tiers")
+            _tiers_cache = tiers if tiers else _FALLBACK_TIERS
+        except (OSError, ValueError):
+            _tiers_cache = _FALLBACK_TIERS
+    return _tiers_cache
+
+
+def _price_guess():
+    try:
+        g = load_defaults().get("price_guess", {})
+        return (int(g["low_bps"]), int(g["typical_bps"]), int(g["high_bps"]), str(g["label"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return (10000, 13000, 15000, "Starting guess from sports and Pokemon break guides, not Yu-Gi-Oh "
+                "data. Replace it with your own Whatnot history.")
+
+
+_FORMATS = None
+
+
+def _formats():
+    global _FORMATS
+    if _FORMATS is not None:
+        return _FORMATS
+    per_buyer = lambda key, what: _p(  # noqa: E731
+        key, f"{what} per buyer (average)", f"A buyer who takes several ships them together: the "
+        "shipping charge and your supplies count once per buyer. 1.5 is fine.", "decimal", 1, 1, 1000)
+    _FORMATS = [
+        {"id": "single_packs", "name": "Single packs", "allowed": True,
+         "summary": "Sell packs one at a time, by auction or at a fixed price. The cards are the buyer's, "
+                    "so there is no pull risk for you.",
+         "unit": "per pack",
+         "params": [
+             _p("packs", "Packs to use", "Packs from this batch for this rip. Leave empty for all of them.",
+                "int", None, 1, MAX_PACKS),
+             _p("mode", "How you sell", "auction: every pack goes to the highest bid. bin (buy it now): "
+                "a fixed price, and some packs may not sell.", "choice", "auction", choices=["auction", "bin"]),
+             *_price_params("price", "pack"),
+             _p("auction_start_cents", "Auction start price", "Used for the 'nobody bids' floor: what the "
+                "rip makes if every pack sells at the start price.", "cents", 100, 1, MAX_CENTS),
+             _p("sell_through_bps", "Packs that sell (buy it now)", "Chance that a listed pack sells. "
+                "Unsold packs stay yours and are not a cost of this rip. Ignored for auctions.",
+                "bps", 10000, 0, 10000),
+             per_buyer("packs_per_buyer", "Packs"),
+             _p("kept_packs", "Packs you keep", "Packs you hold back for later. Not sold, not a cost of "
+                "this rip.", "int", 0, 0, MAX_PACKS),
+             *_extras()]},
+        {"id": "rtyh_one_price", "name": "Rip til you hit, one price", "allowed": True,
+         "summary": "The buyer pays one price. You open packs until the hit shows up. A long dry run is "
+                    "your cost, not the buyer's.",
+         "unit": "per run",
+         "params": [
+             _p("packs", "Packs to use", "Packs from this batch you are willing to open. Leave empty for "
+                "all of them.", "int", None, 1, MAX_PACKS),
+             *_price_params("run_price", "run"),
+             *_hit_params(),
+             _p("pack_min", "Pack minimum", "Every run opens at least this many packs, even after a hit. "
+                "0 = no minimum.", "int", 0, 0, MAX_PACKS),
+             _p("pack_max", "Pack maximum", "A run stops here even without a hit; the buyer keeps what was "
+                "opened. 0 = no maximum.", "int", 0, 0, MAX_PACKS),
+             _p("runs", "Runs to sell", "0 = keep selling runs until the product runs out.", "int", 0, 0,
+                MAX_PACKS),
+             _p("out_of_stock", "If the product runs out mid-run", "Refund the buyer: they get their money "
+                "back (you lose the packs opened and the processing fee). Open more product: you open extra "
+                "packs to finish the run.", "choice", "refund", choices=["refund", "open_more"]),
+             _p("extra_pack_cents", "Cost of an extra pack", "What a pack costs you when you have to open "
+                "more to finish a run. Leave empty to use your cost per pack.", "cents", None, 0, MAX_CENTS),
+             per_buyer("runs_per_buyer", "Runs"),
+             _p("seller_keeps_value_cents", "Value you keep per pack", "If the buyer only takes the hits, "
+                "what the leftover cards of one pack are worth to you. 0 if the buyer takes everything.",
+                "cents", 0, 0, MAX_CENTS),
+             *_extras()]},
+        {"id": "rtyh_per_pack", "name": "Rip til you hit, per pack", "allowed": True,
+         "summary": "The buyer pays for each pack and keeps buying until a hit. The dry-run risk is the "
+                    "buyer's; you are selling packs.",
+         "unit": "per pack",
+         "params": [
+             _p("packs", "Packs to use", "Packs from this batch for this rip. Leave empty for all of them.",
+                "int", None, 1, MAX_PACKS),
+             *_price_params("price", "pack"),
+             *_hit_params(),
+             _p("pack_max", "Packs before a buyer gives up", "A buyer stops chasing after this many packs "
+                "without a hit. 0 = they never give up.", "int", 0, 0, MAX_PACKS),
+             per_buyer("chases_per_buyer", "Chases"),
+             *_extras()]},
+        {"id": "pack_break", "name": "Pack break (slots)", "allowed": True,
+         "summary": "A box sold as numbered slots; each slot is one pack. Allowed under Whatnot's Card "
+                    "Breaks Policy (rules in the Show Notes, product on camera, opened in the same show).",
+         "unit": "per slot",
+         "params": [
+             _p("slots", "Slots", "One slot = one pack. Leave empty for one box.", "int", None, 1, MAX_PACKS),
+             _p("mode", "How slots are given out", "random: Whatnot's Breaks tool assigns the packs. "
+                "pick: buyers pick their number. The money maths is the same.", "choice", "random",
+                choices=["random", "pick"]),
+             *_price_params("slot_price", "slot"),
+             _p("sell_through_bps", "Slots that sell", "Chance that each slot sells.", "bps", 10000, 0, 10000),
+             _p("unsold", "If slots don't sell", "keep: you run the break and keep the unsold packs sealed "
+                "(not a cost of this rip). cancel: you cancel the whole break unless every slot sells, and "
+                "pay Whatnot's cancellation fee on each sold slot.", "choice", "keep",
+                choices=["keep", "cancel"]),
+             per_buyer("slots_per_buyer", "Slots"),
+             *_extras()]},
+        {"id": "type_break", "name": "Attribute / type / archetype break", "allowed": True,
+         "summary": "Spots are DARK, Dragon, an archetype and so on; every matching card goes to that "
+                    "spot. You open all the product whether or not every spot sells.",
+         "unit": "per spot",
+         "params": [
+             _p("packs", "Packs opened", "Packs from this batch opened for the break. Leave empty for one "
+                "box.", "int", None, 1, MAX_PACKS),
+             _p("spots", "Spots", "How many spots you sell.", "int", 10, 1, 1000),
+             *_price_params("spot_price", "spot"),
+             _p("sell_through_bps", "Spots that sell", "Chance that each spot sells.", "bps", 10000, 0, 10000),
+             _p("unsold_value_cents", "Value of an unsold spot's cards", "You keep the cards of a spot "
+                "nobody bought. What they are worth to you, per spot.", "cents", 0, 0, MAX_CENTS),
+             per_buyer("spots_per_buyer", "Spots"),
+             *_extras()]},
+        {"id": "giveaway_plan", "name": "Giveaways", "allowed": True,
+         "summary": "What a number of giveaways costs you: prize, label and supplies. Whatnot charges no "
+                    "fees on a giveaway, but you pay the label.",
+         "unit": "per giveaway",
+         "params": [
+             _p("giveaways", "Giveaways", "How many giveaways you run.", "int", 1, 1, 1000),
+             *_extras()[1:3],
+             _p("promo_cents", "Promotion spend", "What you pay Whatnot to promote or boost this show.",
+                "cents", 0, 0, MAX_CENTS)]},
+        {"id": "pack_battle", "name": "Pack battles / product wars", "allowed": False,
+         "summary": "Buyers compete with their pulls for a prize. Whatnot does not allow it, so there is "
+                    "no calculator.",
+         "rule": "Whatnot's Gambling and Purchase-Based Prize Policy bans: \"'Wars' or 'Product wars,' or "
+                 "other games where cards or other items purchased are used to compete for a prize.\" "
+                 "Source: " + GAMBLING_POLICY_URL,
+         "rule_source": GAMBLING_POLICY_URL, "params": []},
+        {"id": "hit_or_refund", "name": "Hit-or-refund / guaranteed-hit offers", "allowed": False,
+         "summary": "A refund, bonus or prize tied to what gets pulled. Whatnot does not allow it, so "
+                    "there is no calculator. The allowed way to promise a hit is rip til you hit.",
+         "rule": "Whatnot's Card Breaks Policy: \"Breaks may not include paid bounties, guarantees, or "
+                 "bonus items tied to specific outcomes or assignments.\" Its Gambling and Purchase-Based "
+                 "Prize Policy also bans \"sales where an item purchased also carries a chance at winning "
+                 "an additional item or prize.\" Source: " + BREAKS_POLICY_URL,
+         "rule_source": BREAKS_POLICY_URL, "params": []},
+    ]
+    return _FORMATS
+
+
+def format_specs():
+    """Every format, with the form fields the page draws. A copy: callers may change it freely."""
+    return json.loads(json.dumps(_formats()))
+
+
+def _spec(format_id):
+    for f in _formats():
+        if f["id"] == format_id:
+            return f
+    raise ValidationError("That rip format doesn't exist.", "format")
+
+
+# --------------------------------------------------------------------------- parameter cleaning
+
+def _clean(spec, params):
+    """Validate params against the spec. Missing or empty values take the default (may stay None)."""
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        raise ValidationError("The settings for this format are not readable.", "params")
+    out = {}
+    for p in spec["params"]:
+        key, label, typ = p["key"], p["label"], p["type"]
+        v = params.get(key)
+        if v is None or v == "":
+            v = p["default"]
+            if v is None:
+                out[key] = None
+                continue
+        if typ == "cents":
+            v = _cents(v, label, key, minimum=p["min"] or 0, maximum=p["max"] or MAX_CENTS)
+        elif typ == "int":
+            v = _count(v, label, key, minimum=p["min"] or 0, maximum=p["max"] or MAX_PACKS)
+        elif typ == "bps":
+            v = _bps(v, label, key)
+        elif typ == "choice":
+            if v not in p["choices"]:
+                raise ValidationError(f"{label}: pick one of {', '.join(p['choices'])}.", key)
+        elif typ == "bool":
+            if not isinstance(v, bool):
+                raise ValidationError(f"{label} must be yes or no.", key)
+        elif typ == "prob":
+            v = _prob(v, label, key, open_interval=True)
+        elif typ == "decimal":
+            v = _decimal(v, label, key, minimum=p["min"] or 0.0, maximum=p["max"] or 1000.0)
+        elif typ == "rarities":
+            if isinstance(v, str):
+                v = [v]
+            if not isinstance(v, (list, tuple)) or not all(isinstance(x, str) for x in v):
+                raise ValidationError(f"{label} must be a list of rarity names.", key)
+            v = [x for x in v if x.strip()]
+        out[key] = v
+    return out
+
+
+def _fill_prices(out, prefix, base_cents, warnings, what):
+    """Fill empty low/typical/high from the starting guess and check low <= typical <= high."""
+    lo_k, ty_k, hi_k = (f"{prefix}_low_cents", f"{prefix}_typical_cents", f"{prefix}_high_cents")
+    lo_bps, ty_bps, hi_bps, label = _price_guess()
+    if out[ty_k] is None:
+        out[ty_k] = min(MAX_CENTS, max(1, int(base_cents * ty_bps / 10000 + 0.5)))
+        warnings.append(f"The typical price per {what} is a starting guess ({ty_bps / 100:g}% of your "
+                        f"cost). {label}")
+        if out[lo_k] is None:
+            out[lo_k] = min(out[ty_k], max(1, int(base_cents * lo_bps / 10000 + 0.5)))
+        if out[hi_k] is None:
+            out[hi_k] = min(MAX_CENTS, max(out[ty_k], int(base_cents * hi_bps / 10000 + 0.5)))
+    if out[lo_k] is None:
+        out[lo_k] = out[ty_k]
+    if out[hi_k] is None:
+        out[hi_k] = out[ty_k]
+    if out[lo_k] > out[ty_k]:
+        raise ValidationError("The low price can't be more than the typical price.", lo_k)
+    if out[ty_k] > out[hi_k]:
+        raise ValidationError("The typical price can't be more than the high price.", ty_k)
+    return out[lo_k], out[ty_k], out[hi_k]
+
+
+def _fill_packs(out, key, ctx, default, label="Packs to use"):
+    if ctx["available"] < 1:
+        raise ValidationError("This batch has no packs left.", key)
+    if out[key] is None:
+        out[key] = max(1, min(default, ctx["available"], MAX_PACKS))
+    if out[key] > ctx["available"]:
+        raise ValidationError(f"{label}: this batch only has {ctx['available']:,} packs left.", key)
+    return out[key]
+
+
+def _model_for(out, pull_entry, ctx):
+    entry = pull_entry if isinstance(pull_entry, dict) else {}
+    n = entry.get("packs_per_box")
+    if not (isinstance(n, int) and not isinstance(n, bool) and n >= 1):
+        n = ctx["packs_per_unit"]
+    chosen = out["hit_rarities"]
+    if not chosen:
+        chosen = next(t["rarities"] for t in _hit_tiers() if t["id"] == out["hit_tier"])
+    model = hit_model(entry.get("rarities"), chosen, n, out["manual_per_pack"])
+    if not model.usable:
+        raise ValidationError(model.warning, "manual_per_pack")
+    return model
+
+
+# --------------------------------------------------------------------------- simulation engine
+
+class _Table(dict):
+    """A price -> cents lookup that fills itself in."""
+
+    def __init__(self, fn):
+        super().__init__()
+        self._fn = fn
+
+    def __missing__(self, key):
+        v = self[key] = self._fn(key)
+        return v
+
+
+class _FeeTables:
+    def __init__(self, f):
+        self.f = f
+        part = lambda i, first: (lambda p: _order_parts(p, f, first)[i])  # noqa: E731
+        self.comm = _Table(part(0, False))
+        self.proc = (_Table(part(1, False)), _Table(part(1, True)))
+        self.tax = (_Table(part(2, False)), _Table(part(2, True)))
+        # what a refunded order costs the seller: the processing fee + its tax, and the buyer's shipping
+        self.refund = (_Table(lambda p: sum(_order_parts(p, f, False)[1:3])),
+                       _Table(lambda p: sum(_order_parts(p, f, True)[1:3]) + f.buyer_shipping_cents))
+        self.cancel = _Table(lambda p: max(f.cancel_fee_min_cents, pct(p, f.cancel_fee_bps)))
+        self.keep = (_Table(lambda p: p - sum(_order_parts(p, f, False)[:3])),
+                     _Table(lambda p: p - sum(_order_parts(p, f, True)[:3])))
+
+
+def _drawer(low, typ, high):
+    """A function u -> price in cents from the triangular distribution (low, typical, high)."""
+    span = high - low
+    if span <= 0:
+        return None
+    cut = (typ - low) / span
+    a = span * (typ - low)
+    b = span * (high - typ)
+    sqrt = math.sqrt
+
+    def draw(u):
+        x = low + sqrt(u * a) if u < cut else high - sqrt((1.0 - u) * b)
+        return max(1, int(x + 0.5))
+    return draw
+
+
+def _draw_prices(rng, n, low, draw):
+    if n <= 0:
+        return []
+    if draw is None:
+        return [low] * n
+    rnd = rng.random
+    return [draw(rnd()) for _ in range(n)]
+
+
+def _price_pmf(low, typ, high):
+    """Exact chances of each whole-cent price for the rounded triangular draw. None if too wide."""
+    if high == low:
+        return {low: 1.0}
+    if high - low > 50000:
+        return None
+    span = high - low
+
+    def cdf(x):
+        if x <= low:
+            return 0.0
+        if x >= high:
+            return 1.0
+        if x <= typ:
+            return (x - low) ** 2 / (span * (typ - low))
+        return 1.0 - (high - x) ** 2 / (span * (high - typ))
+    out = {}
+    prev = 0.0
+    for c in range(low, high + 1):
+        cur = cdf(c + 0.5)
+        if cur > prev:
+            out[c] = cur - prev
+        prev = cur
+    return out
+
+
+def _shipments(orders, per_buyer):
+    """How many different buyers (packages) `orders` orders make at an average of per_buyer each."""
+    if orders <= 0:
+        return 0
+    return max(1, min(orders, int(orders / per_buyer + 0.5)))
+
+
+def _split_orders(rng, prices, per_buyer, refund_p):
+    """Sort one show's orders into (first-of-a-buyer, later, refunded first, refunded later)."""
+    return _refund_split(rng, prices, _shipments(len(prices), per_buyer), refund_p)
+
+
+def _refund_split(rng, prices, s, refund_p):
+    """The first s orders carry shipping; each order is refunded with chance refund_p."""
+    firsts, laters = prices[:s], prices[s:]
+    if refund_p <= 0.0 or not prices:
+        return firsts, laters, [], [], s
+    rnd = rng.random
+    if refund_p >= 1.0:
+        return [], [], firsts, laters, s
+    f_ok, f_ref, l_ok, l_ref = [], [], [], []
+    for p in firsts:
+        (f_ref if rnd() < refund_p else f_ok).append(p)
+    for p in laters:
+        (l_ref if rnd() < refund_p else l_ok).append(p)
+    return f_ok, l_ok, f_ref, l_ref, s
+
+
+def _binomial(rng, n, p):
+    if p >= 1.0:
+        return n
+    if p <= 0.0:
+        return 0
+    rnd = rng.random
+    return sum(1 for _ in range(n) if rnd() < p)
+
+
+def _binomial_pmf(n, p):
+    if p >= 1.0:
+        return {n: 1.0}
+    if p <= 0.0:
+        return {0: 1.0}
+    lp, lq = math.log(p), math.log1p(-p)
+    lg = math.lgamma
+    return {k: math.exp(lg(n + 1) - lg(k + 1) - lg(n - k + 1) + k * lp + (n - k) * lq) for k in range(n + 1)}
+
+
+class _Giveaways:
+    """Cost of a show's giveaways: prize each, plus label + supplies for winners who bought nothing."""
+
+    def __init__(self, out, ctx, f):
+        if out.get("giveaway_prize_cents") is None:
+            out["giveaway_prize_cents"] = ctx["cpp_cents"]
+        self.n = out.get("giveaways", 0)
+        self.prize = out["giveaway_prize_cents"]
+        self.alone_p = 1.0 - out["giveaway_bundled_bps"] / 10000
+        self.alone_cost = f.giveaway_label_cents + f.supplies_cents
+
+    def draw(self, rng):
+        if not self.n:
+            return 0
+        if self.alone_p >= 1.0:
+            alone = self.n
+        elif self.alone_p <= 0.0:
+            alone = 0
+        else:
+            alone = _binomial(rng, self.n, self.alone_p)
+        return self.n * self.prize + alone * self.alone_cost
+
+    def expected(self):
+        return self.n * (self.prize + self.alone_p * self.alone_cost)
+
+
+def _percentile(sorted_vals, q):
+    """Nearest-rank percentile of a sorted list (q in 0..1)."""
+    if not sorted_vals:
+        return 0
+    i = max(0, min(len(sorted_vals) - 1, math.ceil(q * len(sorted_vals)) - 1))
+    return sorted_vals[i]
+
+
+def _histogram(profits, bins=HISTOGRAM_BINS):
+    lo, hi = min(profits), max(profits)
+    width = max(1, -(-(hi - lo + 1) // bins))
+    counts = [0] * bins
+    for v in profits:
+        counts[min(bins - 1, (v - lo) // width)] += 1
+    return [{"from_cents": lo + i * width, "to_cents": lo + (i + 1) * width, "count": counts[i]}
+            for i in range(bins)]
+
+
+def _r(x, digits=4):
+    return round(float(x), digits) if math.isfinite(x) else 0.0
+
+
+def _run_sim(sim, f, runs, seed, typical, be_runs=BREAK_EVEN_RUNS):
+    """Run `sim(rng)` `runs` times and settle each show's money.
+
+    sim returns (firsts, laters, refunded_firsts, refunded_laters, cancelled, product, shipping,
+    supplies, giveaways, promo, kept_value, packs_used): lists of order prices, then costs in cents.
+    Also gathers what the break-even search needs from the first `be_runs` shows.
+    """
+    t = _FeeTables(f)
+    comm, proc0, proc1 = t.comm.__getitem__, t.proc[0].__getitem__, t.proc[1].__getitem__
+    tax0, tax1 = t.tax[0].__getitem__, t.tax[1].__getitem__
+    ref0, ref1, canc = t.refund[0].__getitem__, t.refund[1].__getitem__, t.cancel.__getitem__
+    rng = random.Random(seed)
+    profits = []
+    tot = [0.0] * 12
+    be_n = min(be_runs, runs)
+    be = [Counter() for _ in range(5)]
+    be_fixed = 0.0
+    for i in range(runs):
+        fi, la, rf, rl, ca, product, shipping, supplies, give, promo, kept, used = sim(rng)
+        money = sum(fi) + sum(la)
+        c = sum(map(comm, fi)) + sum(map(comm, la))
+        pr = sum(map(proc1, fi)) + sum(map(proc0, la))
+        tx = sum(map(tax1, fi)) + sum(map(tax0, la))
+        refunds = sum(map(ref1, rf)) + sum(map(ref0, rl)) + sum(map(canc, ca))
+        fixed = product + shipping + supplies + give + promo - kept
+        profits.append(int(math.floor(money - c - pr - tx - refunds - fixed + 0.5)))
+        for j, v in enumerate((money, c, pr, tx, refunds, product, shipping, supplies, give, promo, kept,
+                               used)):
+            tot[j] += v
+        if i < be_n:
+            for counter, prices in zip(be, (fi, la, rf, rl, ca)):
+                if prices:
+                    counter.update(prices)
+            be_fixed += fixed
+    mean = [v / runs for v in tot]
+    names = ("money", "commission", "processing", "fee_tax", "refunds", "product", "shipping", "supplies",
+             "giveaways", "promo", "kept", "packs_used")
+    means = dict(zip(names, mean))
+
+    def mean_profit_at(shift):
+        """Average profit of the first be_n shows with every price moved by `shift` cents."""
+        total = -be_fixed
+        k0, k1 = t.keep
+        for p, n in be[0].items():
+            total += n * k1[max(1, p + shift)]
+        for p, n in be[1].items():
+            total += n * k0[max(1, p + shift)]
+        for p, n in be[2].items():
+            total -= n * t.refund[1][max(1, p + shift)]
+        for p, n in be[3].items():
+            total -= n * t.refund[0][max(1, p + shift)]
+        for p, n in be[4].items():
+            total -= n * t.cancel[max(1, p + shift)]
+        return total / be_n
+
+    has_sales = bool(be[0] or be[1])
+    if not (has_sales and typical):
+        return profits, means, None
+    window = _break_even_window(f, *(sum(c.values()) for c in be))
+    return profits, means, _break_even_price(mean_profit_at, typical, window)
+
+
+def _break_even_window(f, firsts, laters, refunded_firsts, refunded_laters, cancelled):
+    """How many cents below a losing price a lower break-even price could still hide.
+
+    Profit does not always rise with the price: each fee is rounded on its own, so what an order keeps
+    can drop by a cent or two when the price goes up a cent (keep(301) = 221, keep(302) = 220). Over d
+    cents, though, the show's profit moves by at least d x (the slope of the unrounded fees) minus the
+    rounding, which is at most 3 cents per order each way (commission, processing and its tax: 0.5 each,
+    plus the buyer-tax and processing roundings carried into them; cancellation fee: 0.5). So once
+    d x slope > 2 x rounding, a price d below a losing price loses too. The answer is that d; when the
+    slope isn't positive (refunds or cancellation fees outweigh sales) it is BREAK_EVEN_SCAN_MAX.
+    """
+    proc_slope = f.processing_bps / 10000 * (1 + f.buyer_tax_bps / 10000) * (1 + f.fee_tax_bps / 10000)
+    kept = firsts + laters
+    refunded = refunded_firsts + refunded_laters
+    slope = (kept * (1 - f.commission_bps / 10000 - proc_slope) - refunded * proc_slope
+             - cancelled * f.cancel_fee_bps / 10000)
+    rounding = 2 * (3 * kept + 3 * refunded + 0.5 * cancelled)
+    if slope <= 0:
+        return BREAK_EVEN_SCAN_MAX
+    return min(BREAK_EVEN_SCAN_MAX, math.ceil(rounding / slope))
+
+
+def _break_even_price(mean_profit_at, typical, window=1):
+    """Lowest typical price (cents) at which the average simulated profit is not a loss. None if none.
+
+    Bisection finds a price that breaks even with the one a cent below it losing. Profit can dip as the
+    price rises (see _break_even_window), so the `window` cents below that are checked one by one too
+    and the lowest that breaks even wins; below the window every price is a loss.
+    """
+    first = 1 - typical                   # typical price of 1 cent
+    if mean_profit_at(first) >= 0:
+        return 1
+    hi = max(typical, 100)
+    while mean_profit_at(hi) < 0:
+        hi *= 2
+        if typical + hi > MAX_CENTS:
+            return None
+    lo = first
+    while hi - lo > 1:                    # profit(lo) < 0 <= profit(hi)
+        mid = (lo + hi) // 2
+        if mean_profit_at(mid) >= 0:
+            hi = mid
+        else:
+            lo = mid
+    best = hi
+    for shift in range(hi - 2, max(first, hi - 1 - window) - 1, -1):    # hi - 1 = lo is a loss
+        if mean_profit_at(shift) >= 0:
+            best = shift
+    return typical + best
+
+
+# --------------------------------------------------------------------------- the formats
+
+def _prep_single(out, ctx, f, pull_entry, warnings):
+    packs = _fill_packs(out, "packs", ctx, ctx["available"])
+    low, typ, high = _fill_prices(out, "price", ctx["cpp"], warnings, "pack")
+    if out["kept_packs"] > packs:
+        raise ValidationError("Packs you keep can't be more than the packs you use.", "kept_packs")
+    listed = packs - out["kept_packs"]
+    auction = out["mode"] == "auction"
+    st = 1.0 if auction else out["sell_through_bps"] / 10000
+    per_buyer, refund_p = out["packs_per_buyer"], out["refund_bps"] / 10000
+    give = _Giveaways(out, ctx, f)
+    draw = _drawer(low, typ, high)
+    cpp, promo = ctx["cpp"], out["promo_cents"]
+    ship_cost, sup_cost = f.seller_shipping_cents, f.supplies_cents
+    acc = {"sold": 0, "shipments": 0}
+
+    def sim(rng):
+        n = _binomial(rng, listed, st)
+        fi, la, rf, rl, s = _split_orders(rng, _draw_prices(rng, n, low, draw), per_buyer, refund_p)
+        acc["sold"] += n
+        acc["shipments"] += s
+        return fi, la, rf, rl, (), n * cpp, s * ship_cost, s * sup_cost, give.draw(rng), promo, 0, n
+
+    def stats(runs):
+        st_ = {"packs_listed": listed, "packs_sold_mean": _r(acc["sold"] / runs, 2),
+               "packs_unsold_mean": _r(listed - acc["sold"] / runs, 2), "packs_kept": out["kept_packs"],
+               "shipments_mean": _r(acc["shipments"] / runs, 2)}
+        if auction and listed:
+            start = out["auction_start_cents"]
+            s = _shipments(listed, per_buyer)
+            t = _FeeTables(f)
+            floor = (s * t.keep[1][start] + (listed - s) * t.keep[0][start] - listed * cpp
+                     - s * (ship_cost + sup_cost) - give.expected() - promo)
+            st_["auction_start_cents"] = start
+            st_["auction_floor_profit_cents"] = int(math.floor(floor + 0.5))
+        return st_
+
+    def exact():
+        return _exact_simple(f, (low, typ, high), listed, st, per_buyer, refund_p, cpp, 0.0, 0.0,
+                             give.expected() + promo, cancel=False)
+
+    if listed == 0:
+        warnings.append("You are keeping every pack, so nothing is sold in this rip.")
+    what = f"{packs:,} pack{'s' if packs != 1 else ''}"
+    return {"sim": sim, "stats": stats, "exact": exact, "typical": typ, "what": what,
+            "price_words": f"{fmt_money(typ)} a pack"}
+
+
+def _exact_simple(f, prices, orders_max, sell_p, per_buyer, refund_p, unit_cost, fixed_cost, unsold_value,
+                  other_costs, cancel):
+    """Closed-form average for formats where each of up to `orders_max` units sells with chance sell_p.
+
+    Average over the price distribution of what one order nets (kept, or refunded with chance refund_p),
+    then over how many sell (binomial). Returns None when the price range is too wide to add up.
+    """
+    pmf = _price_pmf(*prices)
+    if pmf is None:
+        return None
+    t = _FeeTables(f)
+    a = [0.0, 0.0]            # average net of one order: later, first
+    money1 = 0.0
+    cancel_fee = 0.0
+    for price, pr in pmf.items():
+        for first in (0, 1):
+            a[first] += pr * ((1 - refund_p) * t.keep[first][price] - refund_p * t.refund[first][price])
+        money1 += pr * (1 - refund_p) * price
+        cancel_fee += pr * t.cancel[price]
+    ship = f.seller_shipping_cents + f.supplies_cents
+    net = money = 0.0
+    for n, pn in _binomial_pmf(orders_max, sell_p).items():
+        if cancel and n < orders_max:
+            net -= pn * n * cancel_fee
+            continue
+        s = _shipments(n, per_buyer)
+        net += pn * (s * a[1] + (n - s) * a[0] - n * unit_cost - s * ship
+                     + (orders_max - n) * unsold_value)
+        money += pn * n * money1
+    net -= fixed_cost + other_costs
+    return {"net_profit_cents": int(math.floor(net + 0.5)), "money_in_cents": int(math.floor(money + 0.5)),
+            "note": "Worked out exactly (no simulation): the average over every price and every number "
+                    "of sales."}
+
+
+def _prep_pack_break(out, ctx, f, pull_entry, warnings):
+    box = ctx["packs_per_unit"] or 24
+    slots = _fill_packs(out, "slots", ctx, box, "Slots")
+    low, typ, high = _fill_prices(out, "slot_price", ctx["cpp"], warnings, "slot")
+    st = out["sell_through_bps"] / 10000
+    cancel = out["unsold"] == "cancel"
+    per_buyer, refund_p = out["slots_per_buyer"], out["refund_bps"] / 10000
+    give = _Giveaways(out, ctx, f)
+    draw = _drawer(low, typ, high)
+    cpp, promo = ctx["cpp"], out["promo_cents"]
+    ship_cost, sup_cost = f.seller_shipping_cents, f.supplies_cents
+    acc = {"sold": 0, "shipments": 0, "cancelled": 0}
+
+    def sim(rng):
+        n = _binomial(rng, slots, st)
+        prices = _draw_prices(rng, n, low, draw)
+        if cancel and n < slots:
+            acc["cancelled"] += 1
+            return (), (), (), (), prices, 0, 0, 0, give.draw(rng), promo, 0, 0
+        fi, la, rf, rl, s = _split_orders(rng, prices, per_buyer, refund_p)
+        acc["sold"] += n
+        acc["shipments"] += s
+        return fi, la, rf, rl, (), n * cpp, s * ship_cost, s * sup_cost, give.draw(rng), promo, 0, n
+
+    def stats(runs):
+        p_cancel = acc["cancelled"] / runs
+        if cancel and p_cancel > 0.2:
+            warnings.append(f"The break gets cancelled in {_fmt_pct(p_cancel)} of shows because a slot "
+                            "stays unsold. Lower the price, sell fewer slots, or keep the unsold packs.")
+        return {"slots": slots, "slots_sold_mean": _r(acc["sold"] / runs, 2),
+                "shipments_mean": _r(acc["shipments"] / runs, 2), "p_cancelled": _r(p_cancel)}
+
+    def exact():
+        return _exact_simple(f, (low, typ, high), slots, st, per_buyer, refund_p, cpp, 0.0, 0.0,
+                             give.expected() + promo, cancel=cancel)
+
+    return {"sim": sim, "stats": stats, "exact": exact, "typical": typ,
+            "what": f"{slots:,} slot{'s' if slots != 1 else ''}", "price_words": f"{fmt_money(typ)} a slot"}
+
+
+def _prep_type_break(out, ctx, f, pull_entry, warnings):
+    box = ctx["packs_per_unit"] or 24
+    packs = _fill_packs(out, "packs", ctx, box, "Packs opened")
+    spots = out["spots"]
+    low, typ, high = _fill_prices(out, "spot_price", ctx["cpp"] * packs / spots, warnings, "spot")
+    st = out["sell_through_bps"] / 10000
+    per_buyer, refund_p = out["spots_per_buyer"], out["refund_bps"] / 10000
+    unsold_value = out["unsold_value_cents"]
+    give = _Giveaways(out, ctx, f)
+    draw = _drawer(low, typ, high)
+    product, promo = packs * ctx["cpp"], out["promo_cents"]
+    ship_cost, sup_cost = f.seller_shipping_cents, f.supplies_cents
+    acc = {"sold": 0, "shipments": 0}
+
+    def sim(rng):
+        n = _binomial(rng, spots, st)
+        fi, la, rf, rl, s = _split_orders(rng, _draw_prices(rng, n, low, draw), per_buyer, refund_p)
+        acc["sold"] += n
+        acc["shipments"] += s
+        return (fi, la, rf, rl, (), product, s * ship_cost, s * sup_cost, give.draw(rng), promo,
+                (spots - n) * unsold_value, packs)
+
+    def stats(runs):
+        return {"spots": spots, "spots_sold_mean": _r(acc["sold"] / runs, 2),
+                "spots_unsold_mean": _r(spots - acc["sold"] / runs, 2),
+                "shipments_mean": _r(acc["shipments"] / runs, 2), "packs_opened": packs}
+
+    def exact():
+        return _exact_simple(f, (low, typ, high), spots, st, per_buyer, refund_p, 0.0, product,
+                             unsold_value, give.expected() + promo, cancel=False)
+
+    return {"sim": sim, "stats": stats, "exact": exact, "typical": typ,
+            "what": f"{spots:,} spots on {packs:,} packs", "price_words": f"{fmt_money(typ)} a spot"}
+
+
+def _prep_giveaway_plan(out, ctx, f, pull_entry, warnings):
+    give = _Giveaways(out, ctx, f)
+    promo = out["promo_cents"]
+
+    def sim(rng):
+        return (), (), (), (), (), 0, 0, 0, give.draw(rng), promo, 0, 0
+
+    def stats(runs):
+        return {"giveaways": give.n, "prize_cents": give.prize,
+                "label_and_supplies_cents": give.alone_cost,
+                "ship_alone_share": _r(give.alone_p),
+                "cost_per_giveaway_cents": int(give.prize + give.alone_p * give.alone_cost + 0.5)}
+
+    def exact():
+        return {"net_profit_cents": -int(math.floor(give.expected() + promo + 0.5)), "money_in_cents": 0,
+                "note": "Giveaways x (prize + label and supplies for the winners who bought nothing)."}
+
+    return {"sim": sim, "stats": stats, "exact": exact, "typical": 0,
+            "what": f"{give.n:,} giveaway{'s' if give.n != 1 else ''}", "price_words": None}
+
+
+def _run_length_stats(lengths, prefix="run"):
+    """Spread of packs per run from a Counter {packs: how many runs}.
+
+    The Counter holds every run that was started, a run cut off by running out of product included at
+    the length it would have had (see _finish_run).
+    """
+    total = sum(lengths.values())
+    if not total:
+        return {f"avg_packs_per_{prefix}": 0.0, f"p95_packs_per_{prefix}": 0,
+                f"p_{prefix}_over_2x_avg": 0.0, f"p_{prefix}_over_3x_avg": 0.0,
+                f"longest_{prefix}_packs": 0}
+    avg = sum(k * v for k, v in lengths.items()) / total
+    seen, p95 = 0, 0
+    for k in sorted(lengths):
+        seen += lengths[k]
+        if seen >= 0.95 * total:
+            p95 = k
+            break
+    return {f"avg_packs_per_{prefix}": _r(avg, 2), f"p95_packs_per_{prefix}": p95,
+            f"p_{prefix}_over_2x_avg": _r(sum(v for k, v in lengths.items() if k > 2 * avg) / total),
+            f"p_{prefix}_over_3x_avg": _r(sum(v for k, v in lengths.items() if k > 3 * avg) / total),
+            f"longest_{prefix}_packs": max(lengths)}
+
+
+def _finish_run(rng, model, hits, pos, opened, got, target, pmin, pmax):
+    """How many packs a run that was cut off (the product ran out) would have taken in the end.
+
+    Only for the packs-per-run stats: nothing opened here is charged or counted as used. Without these
+    the stats would keep only the runs short enough to finish before the product ran out, and read low
+    (one box at 1 hit in 12 packs: 7.2 packs a run instead of 12).
+    Chances only (no hits fixed per box): every pack is like every other, so it jumps from hit to hit
+    (geometric gaps), however rare the hit. Fixed hits: it opens the rest of the box and new boxes, which
+    hold a hit each, so it ends soon; capped at 10 x MAX_SHOW_PACKS packs to be safe.
+    """
+    def done(o, g):
+        return (g >= target and o >= pmin) or (pmax and o >= pmax)
+    if done(opened, got):
+        return opened
+    if got >= target:                      # only the pack minimum is left
+        return pmin if not pmax else min(pmin, pmax)
+    if not model.fixed and not model.every:
+        slot = model._free_slot_chance()
+        streams = [p for _, p in model.chances]
+        streams += [slot] if slot is not None else [p for _, p in model.slot_chances]
+        streams = [p for p in streams if p > 0.0]
+
+        def gap(p):                        # packs up to and including the next one with this hit
+            if p < MIN_CHANCE:
+                return math.inf
+            step = math.log1p(-p) if p < 1.0 else -math.inf
+            return 1.0 + math.floor(math.log(1.0 - rng.random()) / step) if step else math.inf
+        nxt = [opened + gap(p) for p in streams]
+        while True:
+            m = min(nxt)
+            if pmax and m > pmax:
+                return pmax
+            for i, p in enumerate(streams):
+                if nxt[i] == m:
+                    got += 1
+                    nxt[i] = m + gap(p)
+            if got >= target:
+                return max(int(m), pmin)
+    limit = opened + 10 * MAX_SHOW_PACKS
+    while opened < limit:
+        if pos >= len(hits):
+            hits.extend(model.new_box(rng))
+        got += hits[pos]
+        pos += 1
+        opened += 1
+        if done(opened, got):
+            break
+    return opened
+
+
+def _model_warnings(model, warnings):
+    if model.unconfirmed:
+        warnings.append("Pull rates for " + ", ".join(model.unconfirmed) + " are community counts, not "
+                        "numbers from Konami. Treat the result as an estimate.")
+    if model.no_data:
+        warnings.append("No pull rate is known for " + ", ".join(model.no_data)
+                        + " in this set, so those don't count as hits here.")
+
+
+def _exact_hits(model, extra_note=""):
+    ppc = model.per_pack_chance()
+    return {"per_pack_chance": _r(ppc, 6),
+            "expected_packs_first_run": _r(model.expected_packs_to_hit(), 4),
+            "expected_packs_per_run_long": _r(1.0 / ppc, 4) if ppc > 0 else None,
+            "net_profit_cents": None,
+            "note": "Packs until one hit, with no pack minimum or maximum. 'First run' starts on a fresh "
+                    "box; 'long' is the average when runs follow each other through the boxes (1 / chance "
+                    "per pack)." + extra_note}
+
+
+def _prep_rtyh_one(out, ctx, f, pull_entry, warnings):
+    stock = _fill_packs(out, "packs", ctx, ctx["available"])
+    model = _model_for(out, pull_entry, ctx)
+    _model_warnings(model, warnings)
+    target, pmin, pmax, n_runs = out["target_hits"], out["pack_min"], out["pack_max"], out["runs"]
+    if pmax and pmin > pmax:
+        raise ValidationError("The pack minimum can't be more than the pack maximum.", "pack_min")
+    cpp = ctx["cpp"]
+    if out["extra_pack_cents"] is None:
+        out["extra_pack_cents"] = ctx["cpp_cents"]
+    extra_cost = out["extra_pack_cents"]
+    long_run = target / model.per_pack_chance()        # usable model: the chance is at least MIN_CHANCE
+    guess = max(long_run, pmin)
+    if pmax:
+        guess = min(guess, pmax)
+    open_more = out["out_of_stock"] == "open_more"
+    if open_more:
+        # Opening more until every run finishes has no natural end: check the average work first.
+        need = n_runs * guess if n_runs else stock + guess
+        if need > MAX_SHOW_PACKS:
+            what = f"{n_runs:,} run{'s' if n_runs != 1 else ''}" if n_runs else "the last run"
+            raise ValidationError(
+                f"Finishing {what} would take about {need:,.0f} packs in one show (a run needs about "
+                f"{guess:,.0f} packs on average), more than the {MAX_SHOW_PACKS:,} packs one show can open "
+                "here. " + ("Sell fewer runs, set" if n_runs else "Set") + " a pack maximum, or refund the "
+                "buyer when the product runs out.",
+                "runs" if n_runs else "out_of_stock")
+    low, typ, high = _fill_prices(out, "run_price", cpp * guess, warnings, "run")
+    per_buyer, refund_p = out["runs_per_buyer"], out["refund_bps"] / 10000
+    keeps_value = out["seller_keeps_value_cents"]
+    give = _Giveaways(out, ctx, f)
+    draw = _drawer(low, typ, high)
+    promo = out["promo_cents"]
+    ship_cost, sup_cost = f.seller_shipping_cents, f.supplies_cents
+    refund_tbl = _FeeTables(f).refund
+    new_box = model.box_maker()
+    lengths = Counter()
+    acc = {"runs": 0, "completed": 0, "first_hit": 0, "multi": 0, "oos": 0, "oos_cost": 0.0, "at_max": 0,
+           "opened": 0, "extra": 0, "shipments": 0, "cut": 0, "cut_opened": 0, "limit": 0}
+
+    def sim(rng):
+        hits = []
+        pos = extra = multi = 0
+        prices = []
+        oos_price = None
+        started = 0
+        while True:
+            if n_runs and started == n_runs:
+                break
+            if pos >= stock and not (open_more and n_runs):
+                break
+            if pos >= MAX_SHOW_PACKS:               # the show's pack limit: no more runs are sold
+                acc["limit"] += 1
+                break
+            started += 1
+            price = low if draw is None else draw(rng.random())
+            opened = got = 0
+            done = False
+            while True:
+                if pos >= stock:
+                    if not open_more:
+                        break
+                    if pos >= MAX_SHOW_PACKS:       # the show's pack limit: this run is refunded too
+                        acc["limit"] += 1
+                        break
+                    extra += 1
+                if pos >= len(hits):
+                    hits.extend(new_box(rng))
+                h = hits[pos]
+                pos += 1
+                opened += 1
+                if h:
+                    got += h
+                    if h > 1:
+                        multi += 1
+                    if opened == 1:
+                        acc["first_hit"] += 1
+                if got >= target and opened >= pmin:
+                    done = True
+                    break
+                if pmax and opened >= pmax:
+                    done = True
+                    acc["at_max"] += 1
+                    break
+            if done:
+                prices.append(price)
+                lengths[opened] += 1
+            else:                                   # product ran out: this run is refunded
+                oos_price = price
+                acc["oos_cost"] += max(0, min(pos, stock) - (pos - opened)) * cpp   # its packs from stock
+                acc["cut"] += 1
+                acc["cut_opened"] += opened
+                lengths[_finish_run(rng, model, hits, pos, opened, got, target, pmin, pmax)] += 1
+                break
+        from_stock = pos - extra
+        fi, la, rf, rl, s = _split_orders(rng, prices, per_buyer, refund_p)
+        if oos_price is not None or extra:
+            acc["oos"] += 1
+        if oos_price is not None:
+            first = not prices
+            (rf if first else rl).append(oos_price)
+            acc["oos_cost"] += refund_tbl[1 if first else 0][oos_price]
+        acc["oos_cost"] += extra * extra_cost
+        acc["runs"] += started
+        acc["completed"] += len(prices)
+        acc["multi"] += multi
+        acc["opened"] += pos
+        acc["extra"] += extra
+        acc["shipments"] += s
+        return (fi, la, rf, rl, (), from_stock * cpp + extra * extra_cost, s * ship_cost, s * sup_cost,
+                give.draw(rng), promo, pos * keeps_value, pos)
+
+    def stats(runs):
+        st = _run_length_stats(lengths)
+        st.update({
+            "p_first_pack_hit": _r(acc["first_hit"] / acc["runs"]) if acc["runs"] else 0.0,
+            "p_out_of_stock": _r(acc["oos"] / runs),
+            "out_of_stock_cost_cents": int(acc["oos_cost"] / runs + 0.5),
+            "runs_completed_mean": _r(acc["completed"] / runs, 2),
+            "multi_hit_packs_mean": _r(acc["multi"] / runs, 4),
+            "packs_opened_mean": _r(acc["opened"] / runs, 2),
+            "extra_packs_mean": _r(acc["extra"] / runs, 2),
+            "shipments_mean": _r(acc["shipments"] / runs, 2),
+            "p_run_stopped_at_max": _r(acc["at_max"] / acc["runs"]) if acc["runs"] else 0.0,
+            "product_cost_per_run_cents": int(st["avg_packs_per_run"] * cpp + 0.5),
+            "cut_off_runs_mean": _r(acc["cut"] / runs, 4),
+            "cut_off_run_packs_opened_mean": _r(acc["cut_opened"] / acc["cut"], 2) if acc["cut"] else 0.0,
+            "p_show_pack_limit": _r(acc["limit"] / runs),
+            "per_pack_chance": _r(model.per_pack_chance(), 6),
+            "hit_rarities_used": list(model.used),
+            "packs_in_stock": stock,
+        })
+        if st["p_out_of_stock"] > 0.5 and not open_more:
+            warnings.append(f"In {_fmt_pct(st['p_out_of_stock'])} of shows the product runs out in the "
+                            "middle of a run and that buyer is refunded. Selling a set number of runs, or "
+                            "a pack maximum, avoids it.")
+        if acc["limit"]:
+            warnings.append(f"In {_fmt_pct(st['p_show_pack_limit'])} of shows the runs would need more than "
+                            f"{MAX_SHOW_PACKS:,} packs, the most one show opens here, so the show stops there "
+                            "(a run still going is refunded). Sell fewer runs or set a pack maximum.")
+        return st
+
+    def exact():
+        note = "" if (target == 1 and not pmin and not pmax) else \
+            " Your hits needed, pack minimum or maximum change the real average: see the simulated one."
+        return _exact_hits(model, note)
+
+    return {"sim": sim, "stats": stats, "exact": exact, "typical": typ,
+            "what": f"{stock:,} pack{'s' if stock != 1 else ''}", "price_words": f"{fmt_money(typ)} a run"}
+
+
+def _prep_rtyh_pack(out, ctx, f, pull_entry, warnings):
+    stock = _fill_packs(out, "packs", ctx, ctx["available"])
+    model = _model_for(out, pull_entry, ctx)
+    _model_warnings(model, warnings)
+    target, pmax = out["target_hits"], out["pack_max"]
+    low, typ, high = _fill_prices(out, "price", ctx["cpp"], warnings, "pack")
+    per_buyer, refund_p = out["chases_per_buyer"], out["refund_bps"] / 10000
+    give = _Giveaways(out, ctx, f)
+    draw = _drawer(low, typ, high)
+    cpp, promo = ctx["cpp"], out["promo_cents"]
+    ship_cost, sup_cost = f.seller_shipping_cents, f.supplies_cents
+    new_box = model.box_maker()
+    lengths = Counter()
+    acc = {"chases": 0, "first_hit": 0, "unfinished": 0, "gave_up": 0, "multi": 0, "shipments": 0}
+
+    def sim(rng):
+        hits = []
+        while len(hits) < stock:
+            hits.extend(new_box(rng))
+        chases = opened = got = 0
+        for pos in range(stock):
+            if opened == 0:
+                chases += 1
+            h = hits[pos]
+            opened += 1
+            if h:
+                got += h
+                if h > 1:
+                    acc["multi"] += 1
+                if opened == 1:
+                    acc["first_hit"] += 1
+            if got >= target:
+                lengths[opened] += 1
+                opened = got = 0
+            elif pmax and opened >= pmax:
+                lengths[opened] += 1
+                acc["gave_up"] += 1
+                opened = got = 0
+        if opened:                          # the product ran out mid-chase: count its full length too
+            acc["unfinished"] += 1
+            lengths[_finish_run(rng, model, hits, stock, opened, got, target, 0, pmax)] += 1
+        prices = _draw_prices(rng, stock, low, draw)
+        s = max(1, min(stock, _shipments(chases, per_buyer)))
+        firsts, laters, rf, rl, s = _refund_split(rng, prices, s, refund_p)
+        acc["chases"] += chases
+        acc["shipments"] += s
+        return (firsts, laters, rf, rl, (), stock * cpp, s * ship_cost, s * sup_cost, give.draw(rng),
+                promo, 0, stock)
+
+    def stats(runs):
+        st = _run_length_stats(lengths, "chase")
+        st.update({
+            "chases_mean": _r(acc["chases"] / runs, 2),
+            "p_first_pack_hit": _r(acc["first_hit"] / acc["chases"]) if acc["chases"] else 0.0,
+            "p_last_chase_unfinished": _r(acc["unfinished"] / runs),
+            "p_chase_gave_up": _r(acc["gave_up"] / acc["chases"]) if acc["chases"] else 0.0,
+            "typical_chase_cost_to_buyer_cents": int(st["avg_packs_per_chase"] * typ + 0.5),
+            "multi_hit_packs_mean": _r(acc["multi"] / runs, 4),
+            "shipments_mean": _r(acc["shipments"] / runs, 2),
+            "per_pack_chance": _r(model.per_pack_chance(), 6),
+            "hit_rarities_used": list(model.used),
+            "packs_sold": stock,
+        })
+        return st
+
+    def exact():
+        return _exact_hits(model, " Every pack is sold either way, so the pull rate changes how many "
+                                  "buyers (packages) you get, not the money per pack.")
+
+    return {"sim": sim, "stats": stats, "exact": exact, "typical": typ,
+            "what": f"{stock:,} pack{'s' if stock != 1 else ''}", "price_words": f"{fmt_money(typ)} a pack"}
+
+
+_PREP = {
+    "single_packs": _prep_single,
+    "rtyh_one_price": _prep_rtyh_one,
+    "rtyh_per_pack": _prep_rtyh_pack,
+    "pack_break": _prep_pack_break,
+    "type_break": _prep_type_break,
+    "giveaway_plan": _prep_giveaway_plan,
+}
+
+
+def _not_allowed(spec):
+    return {"format": spec["id"], "allowed": False, "label": spec["name"], "params": {},
+            "rule": spec["rule"], "rule_source": spec["rule_source"],
+            "expected": None, "exact": None, "break_even": None, "sim": None, "stats": {},
+            "warnings": [], "summary": f"{spec['name']}: not allowed on Whatnot, so there is no "
+                                       f"calculator. {spec['rule']}"}
+
+
+def run_format(format_id, params, batch, fees, pull_entry=None, runs=DEFAULT_RUNS, seed=DEFAULT_SEED):
+    """Work out one rip format for one batch. Returns the Result dict of CONTRACT.md 1.6."""
+    spec = _spec(format_id)
+    if not spec["allowed"]:
+        return _not_allowed(spec)
+    f = _fees(fees)
+    runs = _count(runs, "Simulated shows", "runs", minimum=1, maximum=MAX_RUNS)
+    seed = _whole(seed, "The seed", "seed")
+    ctx = _batch_ctx(batch)
+    out = _clean(spec, params)
+    warnings = []
+    prep = _PREP[format_id](out, ctx, f, pull_entry, warnings)
+    profits, m, be_price = _run_sim(prep["sim"], f, runs, seed, prep["typical"])
+    stats = prep["stats"](runs)
+
+    rc = lambda x: int(math.floor(x + 0.5))  # noqa: E731
+    fee_parts = {"commission_cents": rc(m["commission"]), "processing_cents": rc(m["processing"]),
+                 "fee_tax_cents": rc(m["fee_tax"])}
+    fee_parts["total_cents"] = sum(fee_parts.values())
+    costs = {"product_cents": rc(m["product"]), "shipping_cents": rc(m["shipping"]),
+             "supplies_cents": rc(m["supplies"]), "giveaways_cents": rc(m["giveaways"]),
+             "promo_cents": rc(m["promo"]), "refunds_cents": rc(m["refunds"])}
+    costs["total_cents"] = sum(costs.values())
+    money_in, kept = rc(m["money"]), rc(m["kept"])
+    net = money_in - fee_parts["total_cents"] - costs["total_cents"] + kept
+    used = m["packs_used"]
+    expected = {
+        "money_in_cents": money_in, "fees": fee_parts, "costs": costs, "kept_value_cents": kept,
+        "net_profit_cents": net,
+        "profit_per_pack_cents": rc(net / used) if used > 0 else 0,
+        "margin_bps": rc(net * 10000 / money_in) if money_in > 0 else 0,
+        "packs_used": _r(used, 2),
+    }
+    ordered = sorted(profits)
+    avg = sum(profits) / runs
+    sd = math.sqrt(sum((v - avg) ** 2 for v in profits) / (runs - 1)) if runs > 1 else 0.0
+    sim = {
+        "runs": runs, "seed": seed, "sd_cents": _r(sd, 2),
+        "p_loss": _r(sum(1 for v in profits if v < 0) / runs),
+        "p10_cents": _percentile(ordered, 0.10), "p50_cents": _percentile(ordered, 0.50),
+        "p90_cents": _percentile(ordered, 0.90),
+        "min_cents": ordered[0], "max_cents": ordered[-1], "mean_cents": net,
+        "histogram": _histogram(profits),
+    }
+    unit = spec["unit"]
+    if be_price is None:
+        note = ("A giveaway has no sale price, so there is no break-even." if format_id == "giveaway_plan"
+                else "No price breaks even with these settings (nothing is sold, or the costs can't be "
+                     "covered).")
+    elif be_price <= 1:
+        note = "Even at $0.01 the average show is not a loss."
+    else:
+        note = (f"The lowest typical price {unit} at which the average simulated show is not a loss "
+                f"(low and high prices move with it). Found on {min(BREAK_EVEN_RUNS, runs):,} simulated "
+                "shows.")
+    break_even = {"price_cents": be_price, "unit": unit, "note": note}
+
+    name = f"{spec['name']}, {prep['what']} of {ctx['name']}"
+    if format_id == "single_packs":
+        name = f"{spec['name']} ({'auction' if out['mode'] == 'auction' else 'buy it now'}), " \
+               f"{prep['what']} of {ctx['name']}"
+    if format_id == "giveaway_plan":
+        summary = (f"Giveaways, {prep['what']}: expected cost {fmt_money(-net)} "
+                   f"(range {fmt_money(-sim['p90_cents'])} to {fmt_money(-sim['p10_cents'])}). "
+                   "Whatnot charges no fees on giveaways; you pay the prize and the label. "
+                   "This is an estimate.")
+    else:
+        be_words = f"break-even {fmt_money(be_price)} {unit}" if be_price else "no break-even price"
+        summary = (f"{name} at {prep['price_words']}: expected profit {fmt_money(net)} "
+                   f"(range {fmt_money(sim['p10_cents'])} to {fmt_money(sim['p90_cents'])}), "
+                   f"{_fmt_pct(sim['p_loss'])} chance of a loss, {be_words}. "
+                   f"Whatnot fees {fmt_money(fee_parts['total_cents'])} of {fmt_money(money_in)} sold. "
+                   f"This is an estimate from {runs:,} simulated shows.")
+    return {"format": format_id, "allowed": True, "label": spec["name"], "params": out,
+            "expected": expected, "exact": prep["exact"](), "break_even": break_even, "sim": sim,
+            "stats": stats, "warnings": warnings, "summary": summary}
+
+
+def compare(batch, fees, pull_entry=None, params_by_format=None, runs=DEFAULT_RUNS, seed=DEFAULT_SEED):
+    """Run several formats on the same batch. A format that can't run carries its reason in "error"."""
+    if params_by_format is not None and not isinstance(params_by_format, dict):
+        raise ValidationError("The settings to compare are not readable.", "params_by_format")
+    if params_by_format:
+        ids = list(params_by_format)
+    else:
+        params_by_format = {}
+        ids = [s["id"] for s in _formats() if s["id"] != "giveaway_plan"]
+    _batch_ctx(batch)                     # a bad batch is one clear error, not one per format
+    results = []
+    for fid in ids:
+        spec = _spec(fid)
+        try:
+            results.append(run_format(fid, params_by_format.get(fid) or {}, batch, fees, pull_entry, runs,
+                                      seed))
+        except ValidationError as e:
+            results.append({"format": fid, "allowed": True, "label": spec["name"], "error": str(e),
+                            "error_field": e.field})
+    ranked = [r for r in results if r.get("allowed") and "error" not in r and r["format"] != "giveaway_plan"]
+    best = max(ranked, key=lambda r: r["expected"]["net_profit_cents"], default=None)
+    safest = min(ranked, key=lambda r: (r["sim"]["p_loss"], -r["sim"]["p10_cents"]), default=None)
+    return {"results": results, "best_expected": best["format"] if best else None,
+            "lowest_risk": safest["format"] if safest else None}
+
+
+# --------------------------------------------------------------------------- live + history
+
+def live_summary(events, fees, cost_per_pack_cents, prediction=None):
+    """Running totals of a live session from its events, with the fee rates saved for that session."""
+    f = _fees(fees)
+    if not _is_number(cost_per_pack_cents) or cost_per_pack_cents < 0:
+        raise ValidationError("Cost per pack can't be negative.", "cost_per_pack_cents")
+    if not isinstance(events, (list, tuple)):
+        raise ValidationError("The session's events are not readable.", "events")
+    money = fee_total = packs = hits = orders = shipments = kept = 0
+    giveaways = promo = refunds = refund_shipping = 0
+    sale_money = 0
+    for ev in events:
+        if not isinstance(ev, dict):
+            raise ValidationError("One of the session's events is not readable.", "events")
+        kind = ev.get("type")
+        if kind in ("sale", "run"):
+            price = _cents(ev.get("price_cents"), "Sale price", "price_cents", minimum=1)
+            new_buyer = bool(ev.get("new_buyer"))
+            c, p, t, _ = _order_parts(price, f, new_buyer)
+            money += price
+            sale_money += price
+            fee_total += c + p + t
+            orders += 1
+            shipments += 1 if new_buyer else 0
+            if kind == "sale":
+                packs += _count(ev.get("packs", 1), "Packs", "packs", minimum=1)
+            else:
+                packs += _count(ev.get("packs_opened", 1), "Packs opened", "packs_opened", minimum=0)
+        elif kind == "hit":
+            hits += 1
+        elif kind == "giveaway":
+            giveaways += _cents(ev.get("prize_cents", 0), "Prize cost", "prize_cents")
+            if ev.get("shipped_alone"):
+                giveaways += f.giveaway_label_cents + f.supplies_cents
+        elif kind == "refund":
+            # The sale's money and commission go back; the processing fee (and its tax), already counted
+            # with the sale, stays lost. When it was the buyer's first purchase (new_buyer), the shipping
+            # they paid goes back too: the same cost the simulation charges a refunded first order.
+            price = _cents(ev.get("price_cents"), "Refund amount", "price_cents", minimum=1)
+            new_buyer = ev.get("new_buyer")
+            new_buyer = False if new_buyer is None else new_buyer
+            if not isinstance(new_buyer, bool):
+                raise ValidationError("New buyer must be yes or no.", "new_buyer")
+            money -= price
+            fee_total -= _order_parts(price, f, new_buyer)[0]
+            if new_buyer:
+                refund_shipping += f.buyer_shipping_cents
+            refunds += 1
+        elif kind == "kept":
+            kept += _count(ev.get("packs", 1), "Packs kept", "packs", minimum=0)
+        elif kind == "promo":
+            promo += _cents(ev.get("cents", 0), "Promotion spend", "cents")
+        else:
+            raise ValidationError("That kind of live event isn't known.", "type")
+    product = int(packs * cost_per_pack_cents + 0.5)
+    costs = (product + shipments * (f.seller_shipping_cents + f.supplies_cents) + giveaways + promo
+             + refund_shipping)
+    net = money - fee_total - costs
+    per_pack = 0
+    if isinstance(prediction, dict):
+        src = prediction.get("expected") if isinstance(prediction.get("expected"), dict) else prediction
+        v = src.get("profit_per_pack_cents")
+        per_pack = v if _is_number(v) else 0
+    predicted = int(math.floor(per_pack * packs + 0.5))
+    return {
+        "money_in_cents": money, "fees_cents": fee_total, "costs_cents": costs,
+        "net_profit_cents": net, "packs_used": packs, "hits": hits, "orders": orders,
+        "shipments": shipments, "predicted_profit_so_far_cents": predicted,
+        "difference_cents": net - predicted,
+        "avg_sale_cents": (2 * sale_money + orders) // (2 * orders) if orders else 0,
+        "product_cost_cents": product, "giveaways_cents": giveaways, "promo_cents": promo,
+        "refunds": refunds, "refund_shipping_cents": refund_shipping, "packs_kept": kept,
+    }
+
+
+def tune_prices(sale_prices_cents, market_pack_cents=None):
+    """Low / typical / high from real sale prices (10th / 50th / 90th percentile). Needs 5 or more."""
+    if not isinstance(sale_prices_cents, (list, tuple)):
+        raise ValidationError("The sale prices are not readable.", "sale_prices_cents")
+    prices = sorted(_cents(p, "Sale price", "sale_prices_cents", minimum=1) for p in sale_prices_cents)
+    n = len(prices)
+    if n < 5:
+        return {"low_cents": None, "typical_cents": None, "high_cents": None, "n": n, "ratio_bps": None,
+                "reason": f"Only {n} real sale{'s' if n != 1 else ''} so far. The app needs at least 5 "
+                          "before it replaces the starting guess."}
+
+    def at(q):                            # straight-line between the two nearest sales
+        pos = q * (n - 1)
+        i = int(pos)
+        j = min(n - 1, i + 1)
+        return int(prices[i] + (prices[j] - prices[i]) * (pos - i) + 0.5)
+    typical = at(0.5)
+    ratio = None
+    if market_pack_cents is not None:
+        market = _cents(market_pack_cents, "Market price per pack", "market_pack_cents")
+        if market > 0:
+            ratio = (typical * 10000 + market // 2) // market
+    return {"low_cents": at(0.1), "typical_cents": typical, "high_cents": at(0.9), "n": n,
+            "ratio_bps": ratio, "reason": None}

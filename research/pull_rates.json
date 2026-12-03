@@ -1,0 +1,248 @@
+{
+  "checked": "2026-12-02",
+  "notes": "English TCG product. confirmed=true means stated by Konami (yugioh-card.com or a Konami-sponsored article) or following directly from Konami's stated pack contents. confirmed=false means a community tally, wiki text or arithmetic on one; treat as an estimate. per_pack = probability a pack holds at least one; per_box = average count per box (a guarantee only where the text says so). null = not stated by the source. Details and all differing sources: pull_rates.md.",
+  "sets": [
+    {
+      "code": "BETB", "name": "Beyond the Brave", "release": "2026-10-09", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 9, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Common", "per_pack": 1.0, "per_box": 192, "text": "8 Commons + 1 higher-rarity card per pack (Eternity Code to present)", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Super Rare", "per_pack": 0.75, "per_box": 18, "text": "foil is otherwise (3/4) Super Rare; tcgtalk: Super Rare only packs 75.7%, ~18 per box", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Ultra Rare", "per_pack": 0.1667, "per_box": 4, "text": "1/6 chance of Ultra Rare; tcgtalk: 8 / 48, 16.7%, 4 per box", "source": "https://tcgtalk.com/guides/beyond-the-brave-yugioh-pull-rates", "confirmed": false},
+        {"rarity": "Secret Rare", "per_pack": 0.0833, "per_box": 2, "text": "1/12 chance of Secret Rare; tcgtalk: 11 / 144, 7.6%, ~1.8 per box (13 boxes)", "source": "https://tcgtalk.com/guides/beyond-the-brave-yugioh-pull-rates", "confirmed": false},
+        {"rarity": "Extended Art (Overframe) Ultra Rare", "per_pack": 0.0128, "per_box": 0.31, "text": "4 / 312 packs, 1.28%, ~0.31 (≈1 in 3.3 boxes)", "source": "https://tcgtalk.com/guides/beyond-the-brave-yugioh-pull-rates", "confirmed": false},
+        {"rarity": "Starlight Rare", "per_pack": 0.0128, "per_box": 0.31, "text": "4 / 312 packs, 1.28%, ~0.31 (≈1 in 3.3 boxes); of which Over-frame Starlight 1 / 312 (a single observation, not a rate)", "source": "https://tcgtalk.com/guides/beyond-the-brave-yugioh-pull-rates", "confirmed": false}
+      ],
+      "notes": "Konami (https://www.yugioh-card.com/en/products/betb/): set size 100 = 10 Secret Rares, 14 Ultra Rares, 26 Super Rares, 50 Commons; 5 cards available as extended art Ultra Rares and Starlight Rares + 20 additional cards available as Starlight Rares; $4.49 per pack; no odds stated. No per-box guarantee: Secret/Ultra counts are averages, though tallies report about 2 Secrets per box very steadily. Case size from retailer listings. Also sold as a 4-pack mini box with a token."
+    },
+    {
+      "code": "CORI", "name": "Chaos Origins", "release": "2026-07-03", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 9, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Super Rare", "per_pack": 0.75, "per_box": 18, "text": "foil is otherwise (3/4) Super Rare", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Ultra Rare", "per_pack": 0.1667, "per_box": 4, "text": "1/6 chance of Ultra Rare", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Secret Rare", "per_pack": 0.0833, "per_box": 2, "text": "1/12 chance of Secret Rare", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": null, "text": "not confirmed: no English tally found; Konami gives counts only (5 extended art + 20 additional)", "source": "https://www.yugioh-card.com/en/products/cori/", "confirmed": false}
+      ],
+      "notes": "Konami: set size 100 = 10 Secret, 14 Ultra, 26 Super, 50 Commons; $4.49 per pack; no odds. First set with the 'Starlight 2.0' look (a description, not a new rarity). The tcgtalk 'Chaos Origin' guide covers the Japanese set and must not be used. For Starlight use the generic core estimate (see the CORE-GENERIC entry)."
+    },
+    {
+      "code": "BLZD", "name": "Blazing Dominion", "release": "2026-05-08", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 9, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Super Rare", "per_pack": 0.75, "per_box": 18, "text": "foil is otherwise (3/4) Super Rare (tcgtalk prints ~1 in 3, ~7–8 per box, which does not fit a 1-foil pack)", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Ultra Rare", "per_pack": 0.1667, "per_box": 4, "text": "~1 in 6, ~3–4 per box", "source": "https://tcgtalk.com/guides/blazing-dominion-yugioh-pull-rates", "confirmed": false},
+        {"rarity": "Secret Rare", "per_pack": 0.0833, "per_box": 2, "text": "~1 in 12, ~2 per box; no box across any documented session produced fewer than 2 (10 boxes)", "source": "https://tcgtalk.com/guides/blazing-dominion-yugioh-pull-rates", "confirmed": false},
+        {"rarity": "Starlight Rare", "per_pack": 0.0139, "per_box": 0.33, "text": "~1 in 72, ~1 per 3 boxes (the page's own counts: 4 in 10 boxes / 240 packs = 1 per 2.5 boxes)", "source": "https://tcgtalk.com/guides/blazing-dominion-yugioh-pull-rates", "confirmed": false}
+      ],
+      "notes": "Konami (https://www.yugioh-card.com/en/products/blzd/): set size 100 = 10 Secret, 14 Ultra, 26 Super, 50 Commons; (25 cards available as Starlight Rares!); $4.49 per pack; no odds."
+    },
+    {
+      "code": "BPRO", "name": "Burst Protocol", "release": "2026-02-06", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 9, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Super Rare", "per_pack": 0.75, "per_box": 18, "text": "foil is otherwise (3/4) Super Rare", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Ultra Rare", "per_pack": 0.1667, "per_box": 4, "text": "1/6 chance of Ultra Rare", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Secret Rare", "per_pack": 0.0833, "per_box": 2, "text": "1/12 chance of Secret Rare", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": null, "text": "not confirmed: no English tally found; (25 cards available as Starlight Rares!)", "source": "https://www.yugioh-card.com/en/products/bpro/", "confirmed": false}
+      ],
+      "notes": "Konami: set size 100 = 10 Secret, 14 Ultra, 26 Super, 50 Commons; $4.49 per pack; no odds. 24 packs x 9 cards per retailer listings. ICv2's calendar gives January 26; Konami's page gives 02/06/2026."
+    },
+    {
+      "code": "DOOD", "name": "Doom of Dimensions", "release": "2025-09-26", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 9, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Super Rare", "per_pack": 0.75, "per_box": 18, "text": "foil is otherwise (3/4) Super Rare", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Ultra Rare", "per_pack": 0.1667, "per_box": 4, "text": "1/6 chance of Ultra Rare", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Secret Rare", "per_pack": 0.0833, "per_box": 2, "text": "1/12 chance of Secret Rare", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": null, "text": "not confirmed: no English tally found; (25 cards available as Starlight Rares!)", "source": "https://www.yugioh-card.com/en/products/dood/", "confirmed": false}
+      ],
+      "notes": "Konami: set size 100 = 10 Secret, 14 Ultra, 26 Super, 50 Commons; $4.49 per pack; no odds."
+    },
+    {
+      "code": "CORE-GENERIC", "name": "Generic 100-card core booster (2025-2026 Starlight era)", "release": null, "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 9, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Super Rare", "per_pack": 0.75, "per_box": 18, "text": "otherwise (3/4) Super Rare; gist: you pull 18 Super, 4 Ultra, 2 Secret per box", "source": "https://gist.github.com/daominah/b292d5a78279ae42ccbb6f1b0595518e", "confirmed": false},
+        {"rarity": "Ultra Rare", "per_pack": 0.1667, "per_box": 4, "text": "1/6 chance of Ultra Rare", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Secret Rare", "per_pack": 0.0833, "per_box": 2, "text": "1/12 chance of Secret Rare; cambridgetcg: ~2 per box (occasionally 3)", "source": "https://yugipedia.com/wiki/Core_Booster", "confirmed": false},
+        {"rarity": "Starlight Rare", "per_pack": 0.0145, "per_box": 0.35, "text": "derived: 8 Starlights in 552 packs across the Beyond the Brave (4/312) and Blazing Dominion (4/240) tallies, about 1 pack in 69, about 1 per 3 boxes", "source": "https://tcgtalk.com/guides/beyond-the-brave-yugioh-pull-rates", "confirmed": false},
+        {"rarity": "Quarter Century Secret Rare", "per_pack": null, "per_box": null, "text": "not in current core sets (Duelist Nexus 2023-07 to Alliance Insight 2025-05 only). Past guesses: ~1 in 4 boxes; roughly 1 per 4-6 boxes; Approximately 1 in 12 boxes. Not confirmed.", "source": "https://cambridgetcg.com/pulls/yu-gi-oh", "confirmed": false}
+      ],
+      "notes": "Use for a core set with no tally of its own (Chaos Origins, Burst Protocol, Doom of Dimensions, Duelist's Advance, upcoming Immortal Phoenix). Konami's only rate wording: Starlights 'at about the same rate that you could find Quarter Century Secret Rares' (https://www.yugioh-card.com/en/products/duad/). Each set has 10 Secret, 14 Ultra, 26 Super, 25 Starlight cards: a specific Secret is about 1 pack in 120, a specific Starlight about 1 in 1,700 (derived). Model a whole box with per_box counts, not 24 independent packs."
+    },
+    {
+      "code": "GLVI", "name": "Glorious Victors", "release": "2026-12-04", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 7, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Rare", "per_pack": 1.0, "per_box": 144, "text": "6 Rare cards per pack", "source": "https://www.yugioh-card.com/en/products/glvi/", "confirmed": true},
+        {"rarity": "Foil (Super Rare or better)", "per_pack": 1.0, "per_box": 24, "text": "1 foil card per pack", "source": "https://www.yugioh-card.com/en/products/glvi/", "confirmed": true},
+        {"rarity": "Secret Rare", "per_pack": null, "per_box": null, "text": "not confirmed: 3 Secret Rares in the set, no odds stated", "source": "https://www.yugioh-card.com/en/products/glvi/", "confirmed": false},
+        {"rarity": "Collector's Rare", "per_pack": null, "per_box": null, "text": "not confirmed: 15 cards also available as Collector's Rares, no odds stated", "source": "https://www.yugioh-card.com/en/products/glvi/", "confirmed": false},
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": null, "text": "not confirmed: 10 cards also available as Starlight Rares, no odds stated", "source": "https://www.yugioh-card.com/en/products/glvi/", "confirmed": false}
+      ],
+      "notes": "60 cards: 3 Secret Rares, 10 Ultra Rares, 10 Super Rares, 37 Rares (some also available as Super Rare upgrades). $4.49 per pack. 24 packs per display from an Asmodee listing title (https://shop.asmodee.ca/en/kon87340); 12 boxes per case assumed from Phantom Revenge. Released this week: no tallies exist."
+    },
+    {
+      "code": "PHRE", "name": "Phantom Revenge", "release": "2025-12-19", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 7, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Rare", "per_pack": 1.0, "per_box": 144, "text": "6 Rare cards per pack", "source": "https://www.yugioh-card.com/en/products/phre/", "confirmed": true},
+        {"rarity": "Foil (Super Rare or better)", "per_pack": 1.0, "per_box": 24, "text": "1 foil card per pack", "source": "https://www.yugioh-card.com/en/products/phre/", "confirmed": true},
+        {"rarity": "Collector's Rare", "per_pack": null, "per_box": null, "text": "not confirmed: 15 cards also available as Collector's Rares, no odds stated", "source": "https://www.yugioh-card.com/en/products/phre/", "confirmed": false},
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": null, "text": "not confirmed: 10 cards also available as Starlight Rares, no odds stated", "source": "https://www.yugioh-card.com/en/products/phre/", "confirmed": false}
+      ],
+      "notes": "60 cards: 10 Ultra Rares, 10 Super Rares, 40 Rares (some also available as Super Rare upgrades); no Secret Rares. Box and case size: midwestcards.com '7Cards per pack×24 packs/box×12 boxes/case' (https://www.midwestcards.com/products/yu-gi-oh-phantom-revenge-booster-1st-edition-12-box-case)."
+    },
+    {
+      "code": "RA05", "name": "Rarity Collection V", "release": "2026-04-17", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 5, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Variant art card (Ultra Rare or Starlight Rare)", "per_pack": 1.0, "per_box": 24, "text": "Special Variant Art Card: Always Ultra or Starlight", "source": "https://www.yugioh-card.com/eu/product/rarity-collection-5/", "confirmed": true},
+        {"rarity": "Super Rare", "per_pack": 1.0, "per_box": 24, "text": "Super Rare: Always Super", "source": "https://www.yugioh-card.com/eu/product/rarity-collection-5/", "confirmed": true},
+        {"rarity": "Ultra-slot upgrade (Prismatic Ultimate Rare or Prismatic Collector's Rare)", "per_pack": 0.3056, "per_box": 8, "text": "Ultra Rare (two slots): 1 in 6 chance to be Ultimate or Collector's", "source": "https://www.yugioh-card.com/eu/product/rarity-collection-5/", "confirmed": true},
+        {"rarity": "Secret-slot upgrade (Platinum Secret Rare or Starlight Rare)", "per_pack": 0.25, "per_box": 6, "text": "Secret Rare: 1 in 4 chance to be Platinum or Starlight", "source": "https://www.yugioh-card.com/eu/product/rarity-collection-5/", "confirmed": true},
+        {"rarity": "Secret Rare (not upgraded)", "per_pack": 0.75, "per_box": 18, "text": "derived from the 1 in 4 upgrade", "source": "https://www.yugioh-card.com/eu/product/rarity-collection-5/", "confirmed": true},
+        {"rarity": "Starlight Rare (any slot)", "per_pack": null, "per_box": null, "text": "~1 in 4–8, 3–6 per box (6 boxes / 144 packs)", "source": "https://tcgtalk.com/guides/yugioh-rarity-collection-5-pull-rates", "confirmed": false},
+        {"rarity": "Extended Art", "per_pack": null, "per_box": 1, "text": "~1 in 20–30, ~0.8–1.2 per box; 5 seen in 6 boxes", "source": "https://tcgtalk.com/guides/yugioh-rarity-collection-5-pull-rates", "confirmed": false}
+      ],
+      "notes": "per_pack and per_box for the upgrade rows are arithmetic on Konami's slot odds (two Ultra slots: 1-(5/6)^2; 24 packs). Konami gives each upgrade as one combined chance; the even split (1 in 8 Platinum, 1 in 8 Starlight; 1 in 12 Ultimate, 1 in 12 Collector's) is a community reading. No Quarter Century Secret Rare in this set. $5.99 per pack. 5th slot pool: 58 variant art cards + 10 extended art cards. Box and case size from tcgtalk. tcgtalk's tallies for Platinum (1–2 per box) and Collector (1–2 per box) run lower than the official odds imply; small sample."
+    },
+    {
+      "code": "RA04", "name": "Quarter Century Stampede", "release": "2025-04-10", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 5, "boxes_per_case": null,
+      "rarities": [
+        {"rarity": "Luxury Secret Rare (Platinum Secret Rare or Quarter Century Secret Rare, nostalgia pool)", "per_pack": 1.0, "per_box": 24, "text": "Luxury Secret Rare: Always Platinum or Quarter Century", "source": "https://www.yugioh-card.com/eu/product/quarter-century-stampede/", "confirmed": true},
+        {"rarity": "Super Rare", "per_pack": 1.0, "per_box": 24, "text": "Super Rare: Always Super", "source": "https://www.yugioh-card.com/eu/product/quarter-century-stampede/", "confirmed": true},
+        {"rarity": "Ultra-slot upgrade (Ultimate Rare or Collector's Rare)", "per_pack": 0.3056, "per_box": 8, "text": "Ultra Rare: 1 in 6 chance to be Ultimate or Collector's", "source": "https://www.yugioh-card.com/eu/product/quarter-century-stampede/", "confirmed": true},
+        {"rarity": "Secret-slot upgrade (Platinum Secret Rare or Quarter Century Secret Rare)", "per_pack": 0.25, "per_box": 6, "text": "Secret Rare: 1 in 4 chance to be Platinum or Quarter Century", "source": "https://www.yugioh-card.com/eu/product/quarter-century-stampede/", "confirmed": true}
+      ],
+      "notes": "Release date is the EU page's; US date not read. 80-card core set + 200-card nostalgia pool. Two Ultra slots per pack assumed from the Bonanza chart, which Konami says is the same. 24 packs per box assumed from Bonanza; no Stampede tally found. Split of the always-luxury slot between Platinum and Quarter Century: not confirmed."
+    },
+    {
+      "code": "RA03", "name": "Quarter Century Bonanza", "release": "2024-11-08", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 5, "boxes_per_case": null,
+      "rarities": [
+        {"rarity": "Luxury Secret Rare (Platinum Secret Rare or Quarter Century Secret Rare, nostalgia pool)", "per_pack": 1.0, "per_box": 24, "text": "Luxury Secret Rare: Always Platinum or Quarter Century", "source": "https://www.yugioh-card.com/eu/product/quarter-century-bonanza/", "confirmed": true},
+        {"rarity": "Nostalgia-pool card as Quarter Century Secret Rare", "per_pack": null, "per_box": 1, "text": "So far it seems to be once per box that it upgrades to Quarter Century Secret Rare.", "source": "https://ygorganization.com/various-contents-of-quarter-century-bonanza-tcg/", "confirmed": false},
+        {"rarity": "Super Rare", "per_pack": 1.0, "per_box": 24, "text": "Super Rare: Always Super", "source": "https://www.yugioh-card.com/eu/product/quarter-century-bonanza/", "confirmed": true},
+        {"rarity": "Ultra-slot upgrade (Ultimate Rare or Collector's Rare)", "per_pack": 0.3056, "per_box": 8, "text": "Ultra Rare: 1 in 6 chance to be Ultimate or Collector's", "source": "https://www.yugioh-card.com/eu/product/quarter-century-bonanza/", "confirmed": true},
+        {"rarity": "Secret-slot upgrade (Platinum Secret Rare or Quarter Century Secret Rare)", "per_pack": 0.25, "per_box": 6, "text": "Secret Rare: 1 in 4 chance to be Platinum or Quarter Century", "source": "https://www.yugioh-card.com/eu/product/quarter-century-bonanza/", "confirmed": true},
+        {"rarity": "Quarter Century Secret Rare (Secret slot)", "per_pack": 0.125, "per_box": 3, "text": "(i.e. a 1 in 8 chance for either); expect roughly 3 Quarter Century Secret Rares, 3 Platinum Secret Rares per box", "source": "https://ygorganization.com/various-contents-of-quarter-century-bonanza-tcg/", "confirmed": false}
+      ],
+      "notes": "US page: https://www.yugioh-card.com/en/products/qcb/ ($5.99 per pack, set size 287; the text's 78 + 200 = 278 does not match). YGOrganization per box: 'you can expect (but aren't guaranteed) roughly' 24 Super Rares, 18 Secret Rares, 3 Quarter Century Secret Rares, 3 Platinum Secret Rares, 40 Ultra Rares, 4 Ultimate Rares, 24 Nostalgia cards. Its 4 Ultimate Rares = half of the 8 upgraded Ultras."
+    },
+    {
+      "code": "RA02", "name": "25th Anniversary Rarity Collection II", "release": "2024-05-24", "product": "booster box",
+      "packs_per_box": null, "cards_per_pack": 9, "boxes_per_case": null,
+      "rarities": [
+        {"rarity": "Super Rare", "per_pack": 1.0, "per_box": null, "text": "3 Super Rares", "source": "https://www.yugioh-card.com/en/products/ra02/", "confirmed": true},
+        {"rarity": "Secret-slot upgrade (Platinum Secret Rare or Quarter Century Secret Rare)", "per_pack": 0.4375, "per_box": null, "text": "2 Secret Rares (each with an individual 1-in-4 chance of being upgraded to a Platinum Secret Rare or Quarter Century Secret Rare)", "source": "https://www.yugioh-card.com/en/products/ra02/", "confirmed": true},
+        {"rarity": "Ultra-slot upgrade (Prismatic Collector's Rare or Prismatic Ultimate Rare)", "per_pack": 0.5177, "per_box": null, "text": "4 Ultra Rares (each with an individual 1-in-6 chance of being upgraded to a new \"Prismatic\"-style Collector's Rare or new \"Prismatic\"-style Ultimate Rare)", "source": "https://www.yugioh-card.com/en/products/ra02/", "confirmed": true},
+        {"rarity": "Any luxury rare", "per_pack": 0.6667, "per_box": null, "text": "about two-thirds of packs should have at least one \"luxury rare\" this time, and around a third should have more than one.", "source": "https://www.yugioh-card.com/en/products/ra02/", "confirmed": true}
+      ],
+      "notes": "$9.99 per pack, set size 79. per_pack for the two upgrade rows is arithmetic on the slot odds (1-(3/4)^2, 1-(5/6)^4); those odds give about 73% of packs with at least one luxury rare, against Konami's 'about two-thirds'. Packs per box: not confirmed in this pass."
+    },
+    {
+      "code": "RA01", "name": "25th Anniversary Rarity Collection", "release": "2023-11-03", "product": "booster box",
+      "packs_per_box": null, "cards_per_pack": 5, "boxes_per_case": null,
+      "rarities": [
+        {"rarity": "Super Rare", "per_pack": 1.0, "per_box": null, "text": "2 Super Rares", "source": "https://www.yugioh-card.com/en/products/ra01/", "confirmed": true},
+        {"rarity": "Secret-slot upgrade (Platinum Secret Rare or Quarter Century Secret Rare)", "per_pack": 0.25, "per_box": null, "text": "1 Secret Rare (with a 1-in-4 chance of being upgraded to a Platinum Secret Rare or Quarter Century Secret Rare)", "source": "https://www.yugioh-card.com/en/products/ra01/", "confirmed": true},
+        {"rarity": "Ultra-slot upgrade (Prismatic Collector's Rare or Prismatic Ultimate Rare)", "per_pack": 0.3056, "per_box": null, "text": "2 Ultra Rares (each of which has an individual 1-in-6 chance of being upgraded to a new \"Prismatic\" style Collector's Rare or new \"Prismatic\" style Ultimate Rare)", "source": "https://www.yugioh-card.com/en/products/ra01/", "confirmed": true}
+      ],
+      "notes": "$4.99 per pack, set size 79, every card in 7 rarities. Packs per box: not confirmed in this pass."
+    },
+    {
+      "code": "BLGG", "name": "Battles of Legend: Glorious Gallery", "release": "2026-06-05", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 5, "boxes_per_case": null,
+      "rarities": [
+        {"rarity": "Secret Rare", "per_pack": 1.0, "per_box": 24, "text": "1 Secret Rare per pack; every Battles of Legend pack is all-foil (4 Ultra Rares + 1 Secret Rare)", "source": "https://www.yugioh-card.com/en/products/blgg/", "confirmed": true},
+        {"rarity": "Ultra Rare", "per_pack": 1.0, "per_box": 96, "text": "4 Ultra Rares per pack", "source": "https://www.yugioh-card.com/en/products/blgg/", "confirmed": true},
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": null, "text": "not confirmed: 35 cards are also available as Starlight Rare (Yugipedia), no odds", "source": "https://www.yugioh-card.com/en/products/blgg/", "confirmed": false},
+        {"rarity": "Extended Art Ultra Rare", "per_pack": null, "per_box": null, "text": "not confirmed: 10 extended art cards available in Ultra Rare and Starlight Rare versions, no odds", "source": "https://www.yugioh-card.com/en/products/blgg/", "confirmed": false}
+      ],
+      "notes": "$4.49 per pack, set size 146 (Yugipedia: 53 Secret Rares, 83 Ultra Rares, 10 extended art Ultra Rares). 24 packs per box from a retailer listing title. A specific Secret is about 24/53 = 0.45 per box if evenly printed (derived). Same pack design in Monster Mayhem (2025) and Terminal Revenge (2024)."
+    },
+    {
+      "code": "MZMU", "name": "Maze of Muertos", "release": "2026-02-20", "product": "booster box",
+      "packs_per_box": 24, "cards_per_pack": 7, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Rare", "per_pack": 1.0, "per_box": 144, "text": "6 Rare cards per pack", "source": "https://www.yugioh-card.com/en/products/mzmu/", "confirmed": true},
+        {"rarity": "Foil (Super Rare or better)", "per_pack": 1.0, "per_box": 24, "text": "1 Foil card per pack", "source": "https://www.yugioh-card.com/en/products/mzmu/", "confirmed": true},
+        {"rarity": "Secret Rare", "per_pack": 0.0833, "per_box": 2, "text": "~1 in 12, ~2 per box (8 boxes)", "source": "https://tcgtalk.com/guides/maze-of-muertos-yugioh-pull-rates", "confirmed": false},
+        {"rarity": "Secret Rare (main + chibi pools)", "per_pack": null, "per_box": 4, "text": "48 total Secret Rares as these are split into 2 pools, per 12-box case; European boxes had only 2 Secret Rares per box (packaging error)", "source": "https://ygorganization.com/a-guide-to-maze-of-muertos-pull-rates/", "confirmed": false},
+        {"rarity": "Chibi art Secret Rare", "per_pack": null, "per_box": 2, "text": "2 per box (first pack each side)", "source": "https://tcgtalk.com/guides/maze-of-muertos-yugioh-pull-rates", "confirmed": false},
+        {"rarity": "Ultra Rare", "per_pack": 0.1667, "per_box": 4, "text": "~1 in 6, ~4 per box", "source": "https://tcgtalk.com/guides/maze-of-muertos-yugioh-pull-rates", "confirmed": false},
+        {"rarity": "Collector's Rare", "per_pack": null, "per_box": 0.33, "text": "About 4 Collector's Rare can appear per case", "source": "https://ygorganization.com/a-guide-to-maze-of-muertos-pull-rates/", "confirmed": false},
+        {"rarity": "Collector's Rare", "per_pack": 0.0125, "per_box": 0.35, "text": "~1 in 70–90, ~0.3–0.4 per box", "source": "https://tcgtalk.com/guides/maze-of-muertos-yugioh-pull-rates", "confirmed": false},
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": 0.083, "text": "1 Starlight Rare Alternate Artwork of Uria, Lord of Searing Flames can appear per case. (tcgtalk: Far less than 1 per case)", "source": "https://ygorganization.com/a-guide-to-maze-of-muertos-pull-rates/", "confirmed": false}
+      ],
+      "notes": "Sources differ, both listed. YGOrganization's case maths (288 packs, 1440 cards) implies 5-card packs, against Konami's 7. Short prints: Dominus Purge and Dominus Impulse Ultras at about 2 per case each, against 3.6 for a regular Ultra (75 European cases). $4.49 per pack."
+    },
+    {
+      "code": "MAMO", "name": "Magnificent Monsters", "release": "2026-09-04", "product": "3-pack box (10 boxes per display)",
+      "packs_per_box": 3, "cards_per_pack": 5, "boxes_per_case": 40,
+      "rarities": [
+        {"rarity": "Ultra Rare", "per_pack": 1.0, "per_box": 15, "text": "Each box of Magnificent Monsters has 3 packs, with 5 Ultra Rare cards per pack.", "source": "https://www.yugioh-card.com/en/products/mamo/", "confirmed": true},
+        {"rarity": "Secret Rare (bonus cards)", "per_pack": null, "per_box": 3, "text": "3 extra cards (like in our Legendary Decks releases) as Secret Rare, with a chance to upgrade to Starlight.", "source": "https://www.yugioh-card.com/en/products/mamo/", "confirmed": true},
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": 0.3156, "text": "2,651 Starlights in 8,400 mini boxes = 31.56 per 100 boxes, about 1 per 3.17 boxes", "source": "https://ultimasupply.com/blogs/news/yu-gi-oh-magnificent-monsters-pull-rates-what-8-400-mini-boxes-revealed", "confirmed": false},
+        {"rarity": "Extended Art (Overframe) Ultra Rare", "per_pack": null, "per_box": 0.1314, "text": "1,104 regular overframes = about 1 per 7.61 boxes", "source": "https://ultimasupply.com/blogs/news/yu-gi-oh-magnificent-monsters-pull-rates-what-8-400-mini-boxes-revealed", "confirmed": false},
+        {"rarity": "Starlight Overframe", "per_pack": null, "per_box": 0.00095, "text": "8 = about 1 per 1,050 boxes", "source": "https://ultimasupply.com/blogs/news/yu-gi-oh-magnificent-monsters-pull-rates-what-8-400-mini-boxes-revealed", "confirmed": false},
+        {"rarity": "Grand Master Rare (serial-numbered 001-100)", "per_pack": null, "per_box": null, "text": "Grand Master Rares will be EXTREMELY rare. 0 found in 8,400 boxes. Each of the 18 'reimagined' cards will get 100 Grand Master Rares.", "source": "https://www.yugioh-card.com/en/products/mamo/", "confirmed": false}
+      ],
+      "notes": "Here a 'box' is the $34.99 retail box (3 packs + 3 bonus cards); boxes_per_case 40 = 10 boxes per display x 4 displays per case (retailer listings). per_pack is null for chase rows because the tally is per box. The tally is one unverified Reddit post reported by a shop blog. Set size 126."
+    },
+    {
+      "code": "MAMS", "name": "Magnificent Maestros", "release": "2026-11-13", "product": "3-pack box (10 boxes per display)",
+      "packs_per_box": 3, "cards_per_pack": 5, "boxes_per_case": null,
+      "rarities": [
+        {"rarity": "Secret Rare (bonus cards)", "per_pack": null, "per_box": 3, "text": "Each box of Magnificent Maestros contains: 3 x 5-card packs; 3 Secret Rares with a chance to upgrade to Starlight Rare", "source": "https://www.yugioh-card.com/eu/product/magnificent-maestros/", "confirmed": true},
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": null, "text": "not confirmed: no tally found (Magnificent Monsters, same format, was about 1 per 3.17 boxes)", "source": "https://www.yugioh-card.com/eu/product/magnificent-maestros/", "confirmed": false},
+        {"rarity": "Grand Master Rare (serial-numbered 001-100)", "per_pack": null, "per_box": null, "text": "Grand Master Rare Cards will be EXTREMELY rare. That's 1800 Grand Master Rare Cards printed", "source": "https://www.yugioh-card.com/eu/product/magnificent-maestros/", "confirmed": false}
+      ],
+      "notes": "Release date from ICv2 (EU page: 12 November 2026). Pack rarity breakdown is only in images on Konami's page. 10 boxes per display from a retailer listing."
+    },
+    {
+      "code": "MP25", "name": "2025 Mega-Pack Tin / Bundle", "release": "2025-09-05", "product": "tin (3 Mega-Packs)",
+      "packs_per_box": 3, "cards_per_pack": 13, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Starlight Rare", "per_pack": 1.0, "per_box": 3, "text": "3 Mega-Packs, each containing 1 Starlight Rare, 1 Prismatic Secret Rare, 3 Ultra Rares, and 8 Common cards, per Mega-Pack", "source": "https://www.yugioh-card.com/en/products/mp25/", "confirmed": true},
+        {"rarity": "Prismatic Secret Rare", "per_pack": 1.0, "per_box": 3, "text": "3 Prismatic Secret Rares per tin", "source": "https://www.yugioh-card.com/en/products/mp25/", "confirmed": true},
+        {"rarity": "Ultra Rare", "per_pack": 1.0, "per_box": 9, "text": "9 Ultra Rares per tin", "source": "https://www.yugioh-card.com/en/products/mp25/", "confirmed": true},
+        {"rarity": "Common", "per_pack": 1.0, "per_box": 24, "text": "24 Commons per tin", "source": "https://www.yugioh-card.com/en/products/mp25/", "confirmed": true}
+      ],
+      "notes": "'box' here = one tin (or one bundle, same packs without the tin). All counts guaranteed. $23.99 per tin, $20.99 per bundle. 12 tins per case from one listing title only. No 2026 Mega-Pack Tin exists on Konami's site as of 2026-12-02."
+    },
+    {
+      "code": "MP24", "name": "25th Anniversary Tin: Dueling Mirrors", "release": "2024-09-20", "product": "tin (3 Mega-Packs)",
+      "packs_per_box": 3, "cards_per_pack": 13, "boxes_per_case": 12,
+      "rarities": [
+        {"rarity": "Quarter Century Secret Rare", "per_pack": 1.0, "per_box": 3, "text": "including a Quarter Century Secret Rare in each of the three packs!", "source": "https://www.yugioh-card.com/en/products/2024tin", "confirmed": true},
+        {"rarity": "Prismatic Secret Rare", "per_pack": 1.0, "per_box": 3, "text": "3 Prismatic Secret Rares per tin", "source": "https://www.yugioh-card.com/en/products/2024tin", "confirmed": true},
+        {"rarity": "Ultra Rare", "per_pack": 1.0, "per_box": 9, "text": "9 Ultra Rares per tin", "source": "https://www.yugioh-card.com/en/products/2024tin", "confirmed": true},
+        {"rarity": "Common", "per_pack": 1.0, "per_box": 24, "text": "24 Commons per tin", "source": "https://www.yugioh-card.com/en/products/2024tin", "confirmed": true}
+      ],
+      "notes": "'box' here = one tin. All counts guaranteed. $21.99 per tin, set size 400. 13 cards per pack is 39 / 3, not stated by Konami. 12-tin cases per retailer listings."
+    },
+    {
+      "code": "L26P", "name": "Limited Pack World Championship 2026", "release": "2026-08-29", "product": "booster pack (event / Official Tournament Stores)",
+      "packs_per_box": null, "cards_per_pack": 4, "boxes_per_case": null,
+      "rarities": [
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": null, "text": "not confirmed: 20 are available as Ultra Rares and Secret Rares, and the 21st card is available as Secret Rare and Starlight Rare; no odds", "source": "https://www.yugioh-card.com/en/products/l26p/", "confirmed": false}
+      ],
+      "notes": "$4.99 per pack, 21-card set. ICv2 lists August 8; Konami's page says 08/29/2026."
+    },
+    {
+      "code": "L26D", "name": "Legendary Modern Decks 2026", "release": "2026-03-13", "product": "deck set (3 decks + 3 bonus cards)",
+      "packs_per_box": null, "cards_per_pack": null, "boxes_per_case": null,
+      "rarities": [
+        {"rarity": "Secret Rare", "per_pack": null, "per_box": 3, "text": "3 Secret Rares (one per deck)", "source": "https://www.yugioh-card.com/en/products/l26d/", "confirmed": true},
+        {"rarity": "Ultra Rare", "per_pack": null, "per_box": 18, "text": "18 Ultra Rares", "source": "https://www.yugioh-card.com/en/products/l26d/", "confirmed": true},
+        {"rarity": "Bonus Secret Rare (may be Starlight Rare)", "per_pack": null, "per_box": 3, "text": "3 bonus Secret Rares, with a chance to upgrade to Starlight Rare instead!", "source": "https://www.yugioh-card.com/en/products/l26d/", "confirmed": true},
+        {"rarity": "Starlight Rare", "per_pack": null, "per_box": null, "text": "not confirmed for this set; Legendary Arc-V Decks (same design, August 2026): ~1 per 5–6 boxes (~17%), 2 Starlights observed across ~11 boxes", "source": "https://tcgtalk.com/guides/legendary-arc-v-decks-pull-rates", "confirmed": false}
+      ],
+      "notes": "$31.99 per set. Fixed contents except the Starlight upgrade."
+    }
+  ]
+}

@@ -1,0 +1,235 @@
+{
+ "project": "YGOMath",
+ "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
+ "runs": [
+  {
+   "title": "Research, plan, build, two review rounds",
+   "date": "2026-12-03",
+   "summary": "Three research stations, an approved plan and contract, three build stations, a maths review panel, Opus fix and server-finish stations after the Fable limit, a re-check panel, then end-to-end check, slop check and install.",
+   "stages": [
+    {
+     "name": "Lead",
+     "kind": "lead",
+     "sessions": [
+      {
+       "id": "478f7494",
+       "role": "Orchestrator",
+       "start": "2026-12-02T23:00",
+       "end": "2026-12-03T02:00",
+       "did": "Briefs, RESEARCH.md, PLAN.md, CONTRACT.md, re-check fixes, e2e check 41/41, slop check, docs, install",
+       "outcome": "done",
+       "files": 18
+      }
+     ]
+    },
+    {
+     "name": "Research",
+     "kind": "other",
+     "sessions": [
+      {
+       "id": "6c656fbe",
+       "role": "Research: Fees & Formats",
+       "start": "2026-12-02T23:03",
+       "end": "2026-12-02T23:11",
+       "did": "Whatnot fees from the help-center API; format rules quoted",
+       "outcome": "done",
+       "files": 1
+      },
+      {
+       "id": "45b66894",
+       "role": "Research: Pull Rates",
+       "start": "2026-12-02T23:03",
+       "end": "2026-12-02T23:18",
+       "did": "21 products; no official core-set odds; per-box modelling",
+       "outcome": "done",
+       "files": 2
+      },
+      {
+       "id": "4f20fd12",
+       "role": "Research: Prices",
+       "start": "2026-12-02T23:03",
+       "end": "2026-12-02T23:08",
+       "did": "TCGCSV primary; NewsBot DB readable; no Whatnot YGO data",
+       "outcome": "done",
+       "files": 1
+      }
+     ]
+    },
+    {
+     "name": "Build",
+     "kind": "build",
+     "sessions": [
+      {
+       "id": "8b0a096d",
+       "role": "Build: Calc",
+       "start": "2026-12-03T00:40",
+       "end": "2026-12-03T00:55",
+       "did": "calc.py, defaults.json, 46 tests",
+       "outcome": "done",
+       "files": 4
+      },
+      {
+       "id": "ad348940",
+       "role": "Build: Server + data",
+       "start": "2026-12-03T00:40",
+       "end": "2026-12-03T01:00",
+       "did": "Server, DB, prices, phone PIN, tools, tests; no report (usage limit)",
+       "outcome": "problem",
+       "files": 18
+      },
+      {
+       "id": "29f32b09",
+       "role": "Build: UI screens",
+       "start": "2026-12-03T00:40",
+       "end": "2026-12-03T01:00",
+       "did": "Six screens + PIN page, 42 screenshots, real-server flow clean",
+       "outcome": "done",
+       "files": 9
+      }
+     ]
+    },
+    {
+     "name": "Maths review",
+     "kind": "review",
+     "sessions": [
+      {
+       "id": "e4730cfe",
+       "role": "Verify: correctness",
+       "start": "2026-12-03T00:55",
+       "end": "2026-12-03T01:00",
+       "did": "Tiny-chance crash, unbounded open-more, refund gap, break-even 2 cents",
+       "outcome": "done",
+       "files": 1
+      },
+      {
+       "id": "809a33e4",
+       "role": "Verify: probability",
+       "start": "2026-12-03T00:55",
+       "end": "2026-12-03T00:59",
+       "did": "Packs-per-run 40% low, one-foil-slot breach",
+       "outcome": "done",
+       "files": 1
+      },
+      {
+       "id": "5f9846f6",
+       "role": "Verify: tests",
+       "start": "2026-12-03T00:55",
+       "end": "2026-12-03T01:01",
+       "did": "19 of 32 mutants survive",
+       "outcome": "done",
+       "files": 1
+      }
+     ]
+    },
+    {
+     "name": "Verdict",
+     "kind": "judge",
+     "sessions": [
+      {
+       "id": "b05ba65a",
+       "role": "Verify: verdict",
+       "start": "2026-12-03T01:01",
+       "end": "2026-12-03T01:02",
+       "did": "7 ranked findings",
+       "outcome": "done",
+       "files": 1
+      }
+     ]
+    },
+    {
+     "name": "Fixes",
+     "kind": "fix",
+     "sessions": [
+      {
+       "id": "a7a2b2fe",
+       "role": "Fix: Calc (Fable)",
+       "start": "2026-12-03T01:03",
+       "end": "2026-12-03T01:03",
+       "did": "Usage limit before its first turn",
+       "outcome": "superseded",
+       "files": 0
+      },
+      {
+       "id": "badb7ed5",
+       "role": "Finish: Server (Fable)",
+       "start": "2026-12-03T01:03",
+       "end": "2026-12-03T01:03",
+       "did": "Usage limit before its first turn",
+       "outcome": "superseded",
+       "files": 0
+      },
+      {
+       "id": "507e1fd8",
+       "role": "Fix: Calc (Opus)",
+       "start": "2026-12-03T01:06",
+       "end": "2026-12-03T01:37",
+       "did": "All 7 findings fixed, 176 tests, 42/42 mutants",
+       "outcome": "done",
+       "files": 4
+      },
+      {
+       "id": "e3b88d86",
+       "role": "Finish: Server (Opus)",
+       "start": "2026-12-03T01:06",
+       "end": "2026-12-03T01:37",
+       "did": "Market-based price guess, refund new_buyer, live TCGCSV + NewsBot checks",
+       "outcome": "done",
+       "files": 3
+      }
+     ]
+    },
+    {
+     "name": "Re-check",
+     "kind": "review",
+     "sessions": [
+      {
+       "id": "83fc6a11",
+       "role": "Verify: correctness",
+       "start": "2026-12-03T01:37",
+       "end": "2026-12-03T01:45",
+       "did": "Near-limit open-more refused; 1e-320 rate crash",
+       "outcome": "done",
+       "files": 1
+      },
+      {
+       "id": "c9501360",
+       "role": "Verify: tests",
+       "start": "2026-12-03T01:37",
+       "end": "2026-12-03T01:46",
+       "did": "Gaps on real set data and the pack-max path",
+       "outcome": "done",
+       "files": 1
+      }
+     ]
+    },
+    {
+     "name": "Re-check verdict",
+     "kind": "judge",
+     "sessions": [
+      {
+       "id": "7132bdfc",
+       "role": "Verify: verdict",
+       "start": "2026-12-03T01:46",
+       "end": "2026-12-03T01:47",
+       "did": "All 7 fixed; small follow-ups, none blocking",
+       "outcome": "done",
+       "files": 0
+      }
+     ]
+    }
+   ],
+   "events": [
+    {
+     "at": "2026-12-03T01:00",
+     "until": "2026-12-03T01:06",
+     "text": "Fable usage limit; owner chose Opus for the rest"
+    }
+   ],
+   "lessons": [
+    "--prompt-file briefs arrived cut off at the first double quote: no double quotes in briefs, and name the brief's path in it.",
+    "After a team build, re-read help text against the code path that now fills each value: it drifted.",
+    "Review panels on the money maths found 7 real bugs, then 2 more on the re-check."
+   ]
+  }
+ ]
+}

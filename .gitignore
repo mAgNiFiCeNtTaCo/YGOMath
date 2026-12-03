@@ -1,0 +1,18 @@
+# live data: the database, the phone PIN, the log (never shared)
+data/
+*.db
+*.log
+phone.json
+# secrets by name
+.env*
+*.key
+*session*
+*token*
+# local tool state and caches
+.nodeterm/
+__pycache__/
+*.pyc
+.venv/
+venv/
+# screenshots (test PINs, local addresses; 6 MB)
+specs/shots/

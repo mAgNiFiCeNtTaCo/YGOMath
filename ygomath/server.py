@@ -1,0 +1,1582 @@
+"""YGOMath server (Python standard library only).
+
+    python -m ygomath.server [--data DIR] [--port 5480] [--phone-port 5481] [--no-phone]
+
+What it does:
+  1. Serves the page (web/) and the JSON API of CONTRACT.md section 2 on http://127.0.0.1:5480 (this PC only).
+  2. The phone listener: the same page on this PC's Tailscale address only (port 5481), behind a 6-digit PIN
+     (made on first start, kept in data/phone.json, shown on the PC's Settings tab, never printed or logged).
+  3. Keeps everything in data/ygomath.db (ygomath/db.py).
+
+All money maths is done by ygomath/calc.py; this file checks the shape of what the page sends, stores it and
+hands it over. Everything is whole cents. A refused request answers 400 {"error": "<plain words>"}; an unexpected
+problem answers 500 with a plain JSON message too (the details go to the log, never to the page).
+
+It connects to the internet only when "Update prices" is pressed (ygomath/prices.py, TCGCSV).
+
+The two listeners, the PIN, the cookie sessions, the lockout after 5 wrong PINs, the Tailscale helpers and the
+Host header check follow Yugioh_NewsBot's newsbot/server.py (same owner; copied, not imported).
+How a changing request is recognised as coming from our own page (there is no custom header to send):
+  - the Host header must be exactly ours (stops DNS rebinding),
+  - an Origin header, when the browser sends one (it does on every POST / PUT / DELETE), must be ours,
+  - Sec-Fetch-Site, when sent, must be same-origin or none,
+  - a body must be JSON with Content-Type application/json (a plain cross-site form can't send that),
+  and no CORS header is ever sent, so another site's page can neither read an answer nor pass a preflight.
+"""
+import argparse
+import csv
+import dataclasses
+import importlib
+import io
+import json
+import os
+import re
+import secrets
+import socket
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+from datetime import date, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import __version__, db, paths, prices, pullrates
+
+PORT = 5480
+PHONE_PORT = 5481
+SERVER_NAME = "YGOMath"
+JSON_MAX = 256 * 1024
+PIN_TRIES = 5              # wrong PINs in a row before the phone login locks
+PIN_LOCK = 300             # seconds it stays locked (New PIN on the PC's Settings tab unlocks it)
+SESSION_DAYS = 30          # how long a phone stays logged in
+PHONE_RECHECK = 15         # seconds between looks at the Tailscale address
+COOKIE = "ygomath_phone"
+MAX_CENTS = 100_000_000    # $1,000,000: anything above is a typing slip
+SESSIONS_LISTED = 200
+SIM_RUNS = 10000
+SIM_SEED = 20261202
+
+TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".ico": "image/x-icon",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
+}
+CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+       "connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; "
+       "object-src 'none'")
+NO_PAGE = ("<!doctype html><html lang=en><meta charset=utf-8><title>YGOMath</title><body><h1>YGOMath</h1>"
+           "<p>The server is running, but the screens (the web folder) are not installed yet.</p></body></html>")
+
+# CONTRACT.md 1.2, used only when the maths module can't say its own defaults
+FALLBACK_FEES = {
+    "commission_bps": 800, "commission_cap_cents": 150000, "processing_bps": 290, "processing_fixed_cents": 30,
+    "fixed_fee_mode": "per_order", "fee_tax_bps": 660, "buyer_tax_bps": 825, "buyer_shipping_cents": 447,
+    "seller_shipping_cents": 0, "supplies_cents": 0, "giveaway_label_cents": 447, "checked_on": "2026-12-02",
+    "fee_check_days": 30,
+}
+BATCH_READ_ONLY = {"id", "created", "archived", "packs", "packs_used", "total_cost_cents", "cost_per_pack_cents",
+                   "market", "set_name", "market_box_cents", "market_pack_cents"}
+EVENT_SHAPES = {
+    # type: {field: (kind, required, default)}
+    "sale": {"price_cents": ("price", True, None), "new_buyer": ("bool", False, False), "packs": ("count", False, 1)},
+    "hit": {"rarity": ("text", True, None)},
+    "giveaway": {"prize_cents": ("cents", True, None), "shipped_alone": ("bool", False, True)},
+    # new_buyer: the refunded order was that buyer's first of the show (it carried their shipping)
+    "refund": {"price_cents": ("price", True, None), "new_buyer": ("bool", False, False)},
+    "kept": {"packs": ("count", True, None)},
+    "promo": {"cents": ("cents", True, None)},
+    "run": {"price_cents": ("price", True, None), "new_buyer": ("bool", False, False),
+            "packs_opened": ("count", True, None)},
+}
+EXTRA_EVENT_FIELDS = 10   # fields the server doesn't know, kept as given (see clean_event)
+EVENT_LABELS = {"price_cents": "The price", "prize_cents": "The prize cost", "cents": "The amount", "packs": "Packs",
+                "packs_opened": "Packs opened", "rarity": "The rarity", "new_buyer": "New buyer",
+                "shipped_alone": "Ships alone"}
+
+
+class BadInput(ValueError):
+    """A request we refuse with 400 and a plain-words message."""
+
+
+class NotFound(Exception):
+    """404 with a plain-words message."""
+
+
+class Reply:
+    """An answer that is not plain JSON 200 (a file download, a cookie, another status)."""
+
+    def __init__(self, code=200, obj=None, body=None, ctype=None, headers=None, after=None):
+        self.code, self.obj, self.body, self.ctype, self.headers, self.after = code, obj, body, ctype, headers or {}, after
+
+
+# ---------------------------------------------------------------------------------------------
+# The app: what both listeners share
+# ---------------------------------------------------------------------------------------------
+class App:
+    def __init__(self, data, calc, log, fetcher=None, newsbot_db=None):
+        self.data = Path(data)
+        self.calc = calc
+        self.log = log
+        self.fetcher = fetcher or prices.Fetcher()
+        self.newsbot_db = newsbot_db
+        self.phone = None
+        self.lock = threading.Lock()       # one live-event change at a time (PC and phone tap together)
+        self.pc_server = None
+
+    def db(self):
+        return db.connect(self.data)
+
+    def is_validation_error(self, exc):
+        cls = getattr(self.calc, "ValidationError", None)
+        return isinstance(cls, type) and isinstance(exc, cls)
+
+
+def plain(obj):
+    """What the maths module returns, as plain dicts and lists (it may hand back dataclasses)."""
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return plain(dataclasses.asdict(obj))
+    if hasattr(obj, "to_dict") and callable(obj.to_dict) and not isinstance(obj, dict):
+        return plain(obj.to_dict())
+    if isinstance(obj, dict):
+        return {str(k): plain(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [plain(v) for v in obj]
+    return obj
+
+
+def today() -> date:
+    return datetime.now().date()
+
+
+# ---------------------------------------------------------------------------------------------
+# Checking what the page sent (shapes only; the maths module checks the money rules)
+# ---------------------------------------------------------------------------------------------
+def as_int(value, label, lo, hi):
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise BadInput("%s must be a whole number." % label)
+    if value < lo:
+        raise BadInput("%s can't be %s." % (label, "negative" if lo == 0 and value < 0 else "less than %d" % lo))
+    if value > hi:
+        raise BadInput("%s is too big." % label)
+    return value
+
+
+def as_id(value, what):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise BadInput("Pick %s first." % what)
+    return value
+
+
+def only_keys(data, allowed, what="field"):
+    extra = set(data) - set(allowed)
+    if extra:
+        raise BadInput("Unknown %s: %s." % (what, sorted(extra)[0]))
+
+
+def clean_batch(app, con, data, old=None):
+    """The storable fields of a batch from a POST (old=None) or a PUT (old = the stored batch)."""
+    only_keys(data, set(db.BATCH_FIELDS) | BATCH_READ_ONLY | {"packs_left"})
+    get = (lambda k, d: data[k] if k in data else (old[k] if old else d))
+    code = get("set_code", "")
+    if code in (None, ""):
+        code = ""
+    else:
+        if not isinstance(code, str) or not pullrates.clean_code(code):
+            raise BadInput("The set code is 2 to 16 letters or digits, like BETB (or leave it empty).")
+        code = pullrates.clean_code(code)
+    kind = get("kind", "box")
+    if kind not in db.KINDS:
+        raise BadInput("Pick what you bought: box, case, pack, tin or other.")
+    name = get("name", "")
+    if name is None:
+        name = ""
+    if not isinstance(name, str) or len(name) > 80:
+        raise BadInput("The name can be 80 letters at most.")
+    name = " ".join(name.split())
+    if not name:
+        entry = pullrates.entry(con, code) if code else None
+        name = ("%s %s" % (entry["name"] if entry else code or "Yu-Gi-Oh!", kind)).strip()[:80]
+    if "quantity" not in data and not old:
+        raise BadInput("Type how many you bought.")
+    if "packs_per_unit" not in data and not old:
+        raise BadInput("Type how many packs are in each %s." % (kind if kind != "other" else "one"))
+    if "price_paid_cents" not in data and not old:
+        raise BadInput("Type the price you paid.")
+    fields = {
+        "name": name, "set_code": code, "kind": kind,
+        "quantity": as_int(get("quantity", None), "Quantity", 1, 100000),
+        "packs_per_unit": as_int(get("packs_per_unit", None), "Packs per %s" % (kind if kind != "other" else "unit"), 1, 100000),
+        "price_paid_cents": as_int(get("price_paid_cents", None), "Price paid", 0, MAX_CENTS),
+        "tax_paid_cents": as_int(get("tax_paid_cents", 0) or 0, "Sales tax paid", 0, MAX_CENTS),
+        "shipping_in_cents": as_int(get("shipping_in_cents", 0) or 0, "Shipping cost", 0, MAX_CENTS),
+    }
+    # the maths module has the last word on the money rules (raises its ValidationError)
+    app.calc.batch_cost(fields["price_paid_cents"], fields["tax_paid_cents"], fields["shipping_in_cents"],
+                        fields["quantity"], fields["packs_per_unit"])
+    return fields
+
+
+def clean_event(ev):
+    """One live event in the shape CONTRACT.md 1.7 lists, defaults filled in. Raises BadInput."""
+    if not isinstance(ev, dict):
+        raise BadInput("Send the event as an object.")
+    shape = EVENT_SHAPES.get(ev.get("type")) if isinstance(ev.get("type"), str) else None
+    if shape is None:
+        raise BadInput("Unknown kind of event. Use: %s." % ", ".join(sorted(EVENT_SHAPES)))
+    out = {"type": ev["type"]}
+    # Fields this server doesn't know are stored as given (a newer page may send more than this file lists), as
+    # long as they are short plain values; the maths module ignores what it doesn't use.
+    extra = [k for k in ev if k not in shape and k not in ("type", "note")]
+    if len(extra) > EXTRA_EVENT_FIELDS:
+        raise BadInput("An event can carry at most %d extra fields." % EXTRA_EVENT_FIELDS)
+    for k in extra:
+        v = ev[k]
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", k):
+            raise BadInput("Unknown event field: %s." % k[:40])
+        plain_value = (v is None or isinstance(v, bool) or (isinstance(v, str) and len(v) <= 200)
+                       or (isinstance(v, (int, float)) and abs(v) <= 10 ** 12))
+        if not plain_value:
+            raise BadInput("The event field %s must be a short plain value." % k)
+        out[k] = v
+    for key, (kind, required, default) in shape.items():
+        label = EVENT_LABELS.get(key, key)
+        value = ev.get(key)
+        if value is None:
+            if required:
+                raise BadInput("%s is missing." % label)
+            out[key] = default
+        elif kind == "bool":
+            if not isinstance(value, bool):
+                raise BadInput("%s must be yes or no." % label)
+            out[key] = value
+        elif kind == "text":
+            if not isinstance(value, str) or not value.strip() or len(value) > 100:
+                raise BadInput("%s must be a short text." % label)
+            out[key] = " ".join(value.split())
+        elif kind == "price":
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 1:
+                raise BadInput("%s must be at least $0.01." % label)
+            out[key] = as_int(value, label, 1, MAX_CENTS)
+        elif kind == "cents":
+            out[key] = as_int(value, label, 0, MAX_CENTS)
+        else:
+            out[key] = as_int(value, label, 1, 100000)
+    note = ev.get("note")
+    if note is not None:
+        if not isinstance(note, str) or len(note) > 200:
+            raise BadInput("The note can be 200 letters at most.")
+        if note.strip():
+            out["note"] = note.strip()
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Fees
+# ---------------------------------------------------------------------------------------------
+def default_fees(app) -> dict:
+    for make in (lambda: app.calc.default_fees(), lambda: app.calc.FeeSettings()):
+        try:
+            d = plain(make())
+            if isinstance(d, dict) and d:
+                return d
+        except Exception:
+            continue
+    try:
+        raw = json.loads(paths.DEFAULTS.read_text(encoding="utf-8"))["fees"]
+        d = {k: v["value"] for k, v in raw.items() if isinstance(v, dict) and "value" in v}
+        if d:
+            return d
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return dict(FALLBACK_FEES)
+
+
+def load_fees(app, con) -> dict:
+    fees = default_fees(app)
+    stored = db.get_setting(con, "fees", {})
+    if isinstance(stored, dict):
+        fees.update({k: v for k, v in stored.items() if k in fees})
+    return fees
+
+
+def fees_for_calc(app, fees: dict):
+    """The maths module takes a FeeSettings; older stand-ins take the plain dict."""
+    cls = getattr(app.calc, "FeeSettings", None)
+    if cls is not None and hasattr(cls, "from_dict"):
+        return cls.from_dict(dict(fees))
+    return dict(fees)
+
+
+def check_fees(app, current, changes) -> dict:
+    """current fees + the page's changes, checked. Raises BadInput (or the maths module's ValidationError)."""
+    if not isinstance(changes, dict):
+        raise BadInput("Send the fees as an object.")
+    only_keys(changes, current, "fee")
+    labels = fee_labels()
+    out = dict(current)
+    for key, value in changes.items():
+        label = labels.get(key) or key
+        if key.endswith("_bps"):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 10000:
+                raise BadInput("%s must be between 0%% and 100%%." % label)
+            out[key] = as_int(value, label, 0, 10000)
+        elif key.endswith("_cents"):
+            out[key] = as_int(value, label, 0, MAX_CENTS)
+        elif key == "fee_check_days":
+            out[key] = as_int(value, label, 1, 3650)
+        elif key == "checked_on":
+            try:
+                out[key] = date.fromisoformat(value).isoformat()
+            except (TypeError, ValueError):
+                raise BadInput("%s must be a date like 2026-12-03." % label)
+        elif isinstance(current[key], str):
+            if not isinstance(value, str) or len(value) > 40:
+                raise BadInput("%s is not one of the choices." % label)
+            choices = fee_choices().get(key)
+            if choices and value not in choices:
+                raise BadInput("%s must be one of: %s." % (label, ", ".join(choices)))
+            out[key] = value
+        else:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise BadInput("%s must be a number." % label)
+            out[key] = value
+    checked = plain(fees_for_calc(app, out))          # the maths module's own checks
+    return {k: checked.get(k, out[k]) for k in out} if isinstance(checked, dict) else out
+
+
+def read_defaults():
+    """ygomath/defaults.json (labels, sources and dates for the Settings tab), or {}."""
+    try:
+        d = json.loads(paths.DEFAULTS.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def fee_labels():
+    return {k: v.get("label") for k, v in (read_defaults().get("fees") or {}).items() if isinstance(v, dict)}
+
+
+def fee_choices():
+    out = {k: v.get("choices") for k, v in (read_defaults().get("fees") or {}).items()
+           if isinstance(v, dict) and isinstance(v.get("choices"), list)}
+    out.setdefault("fixed_fee_mode", ["per_order", "per_buyer"])
+    return out
+
+
+def fees_age(fees):
+    """(days since the fees were last checked, warn?)."""
+    try:
+        age = (today() - date.fromisoformat(str(fees.get("checked_on")))).days
+    except ValueError:
+        return None, True
+    limit = fees.get("fee_check_days")
+    limit = limit if isinstance(limit, int) and not isinstance(limit, bool) else 30
+    return age, age > limit
+
+
+# ---------------------------------------------------------------------------------------------
+# Batches, plans, sessions
+# ---------------------------------------------------------------------------------------------
+def batch_view(app, con, b, with_market=False) -> dict:
+    out = {k: b[k] for k in ("id",) + db.BATCH_FIELDS + ("created",)}
+    out["archived"] = bool(b["archived"])
+    cost = plain(app.calc.batch_cost(b["price_paid_cents"], b["tax_paid_cents"], b["shipping_in_cents"],
+                                     b["quantity"], b["packs_per_unit"]))
+    out.update(cost)
+    packs = out.get("packs")
+    if not isinstance(packs, int) or isinstance(packs, bool):
+        packs = out["packs"] = b["quantity"] * b["packs_per_unit"]
+    out["packs_used"] = b["packs_used"]
+    out["packs_left"] = max(0, packs - b["packs_used"] + b["packs_adjust"])
+    if with_market and b["set_code"]:
+        best = prices.best_sealed(prices.sealed_prices(con, b["set_code"]))
+        box, pack = best.get("box"), best.get("pack")
+        # what the maths module's starting price guess reads (None = unknown; it then uses the cost per pack)
+        out["market_box_cents"] = box["market_cents"] if box and not box["presale"] else None
+        out["market_pack_cents"] = pack["market_cents"] if pack and not pack["presale"] else None
+    return out
+
+
+def need_batch(app, con, data, with_market=True):
+    b = db.get_batch(con, as_id(data.get("batch_id"), "a batch"))
+    if b is None:
+        raise BadInput("That batch no longer exists. Pick another one.")
+    return batch_view(app, con, b, with_market=with_market)
+
+
+def need_params(value, what="params"):
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise BadInput("Send %s as an object." % what)
+    return value
+
+
+# ---------------------------------------------------------------------------------------------
+# The starting price guess (sale prices left empty)
+# ---------------------------------------------------------------------------------------------
+# PLAN.md: an empty sale price is a labelled starting guess of 100 / 130 / 150% of the market price per pack (TCGCSV
+# box market / packs per box), or what the user's packs really sold for once History has 5 or more real sales.
+# The maths module only knows the cost per pack, so the server picks the basis and lets calc do the arithmetic: one
+# 1-show run of the format with the per-pack basis standing in for the cost per pack gives exactly the guess calc
+# would make from that basis (per pack, per slot, per spot, or per run with its average packs per run). Those prices
+# then go into the real run as if typed. No basis known: calc's own guess from the cost per pack is used.
+PER_PACK_PRICE = {"single_packs", "rtyh_per_pack", "pack_break"}     # one sale = one pack: real pack prices fit as is
+PRICE_KEY = re.compile(r"(.+)_typical_cents")
+
+
+def money(cents) -> str:
+    return "$" + dollars(cents) if isinstance(cents, int) and not isinstance(cents, bool) else "?"
+
+
+def price_keys(app, fmt):
+    """The (low, typical, high) price param keys of a format, or None."""
+    for spec in plain(app.calc.format_specs()):
+        if isinstance(spec, dict) and spec.get("id") == fmt and spec.get("allowed", True):
+            keys = {p.get("key") for p in spec.get("params") or [] if isinstance(p, dict)}
+            for k in keys:
+                m = PRICE_KEY.fullmatch(k or "")
+                if m:
+                    three = tuple("%s_%s_cents" % (m.group(1), w) for w in ("low", "typical", "high"))
+                    return (three, spec.get("unit")) if set(three) <= keys else None
+    return None
+
+
+def price_basis(app, con, batch):
+    """What an empty sale price is guessed from: {"basis": "history" | "market" | "cost", ...}."""
+    code = batch.get("set_code") or ""
+    if not code:
+        return {"basis": "cost", "why": "The batch has no set code, so YGOMath can't look up a market price."}
+    sales = db.sale_prices(con, code)
+    if len(sales) >= 5:
+        t = plain(app.calc.tune_prices(sales))
+        if isinstance(t, dict) and all(isinstance(t.get(k), int) and t[k] >= 1
+                                       for k in ("low_cents", "typical_cents", "high_cents")):
+            return {"basis": "history", "set_code": code, "n": t.get("n", len(sales)), "low_cents": t["low_cents"],
+                    "typical_cents": t["typical_cents"], "high_cents": t["high_cents"]}
+    best = prices.best_sealed(prices.sealed_prices(con, code))
+    entry = pullrates.entry(con, code) or {}
+    ppb = entry.get("packs_per_box")
+    if not (isinstance(ppb, int) and not isinstance(ppb, bool) and ppb >= 1):
+        ppb = batch.get("packs_per_unit") if batch.get("kind") == "box" else None
+    order = ("pack", "box") if batch.get("kind") == "pack" else ("box", "pack")
+    for kind in order:
+        row = best.get(kind)
+        m = row and row.get("market_cents")
+        if not row or row.get("presale") or not isinstance(m, int) or m < 1:
+            continue
+        if kind == "box" and not ppb:
+            continue
+        per = m if kind == "pack" else (2 * m + ppb) // (2 * ppb)      # box price / packs, to the nearest cent
+        if per < 1:
+            continue
+        return {"basis": "market", "set_code": code, "pack_cents": per, "from": kind, "product": row.get("name", ""),
+                "product_cents": m, "packs_per_box": ppb if kind == "box" else None,
+                "taken_at": row.get("taken_at"), "source": SOURCE_NAMES.get(row.get("source"), row.get("source"))}
+    return {"basis": "cost", "set_code": code,
+            "why": "No market price is saved for %s yet (press Update prices on the Settings tab)." % code}
+
+
+def _guess_run(app, fmt, params, keys, batch, fees_obj, entry, per_pack_cents_x10000):
+    """calc's own guess (low, typical, high) for this format with a cost per pack of per_pack_cents_x10000 / 10000."""
+    packs = batch.get("packs")
+    if not isinstance(packs, int) or packs < 1:
+        return None
+    stand_in = {"total_cost_cents": (per_pack_cents_x10000 * packs + 5000) // 10000, "packs": packs,
+                "packs_left": batch.get("packs_left"), "packs_per_unit": batch.get("packs_per_unit"),
+                "name": batch.get("name")}
+    p = {k: v for k, v in params.items() if k not in keys}
+    try:
+        r = plain(app.calc.run_format(fmt, p, stand_in, fees_obj, entry, runs=1, seed=SIM_SEED))
+    except Exception as e:                    # the real run says what is wrong, in its own words
+        if app.is_validation_error(e):
+            return None
+        raise
+    got = tuple((r.get("params") or {}).get(k) for k in keys) if isinstance(r, dict) else ()
+    if len(got) != 3 or not all(isinstance(v, int) and not isinstance(v, bool) and v >= 1 for v in got):
+        return None
+    return got
+
+
+def guess_prices(app, con, fmt, params, batch, fees_obj, entry, basis=None):
+    """params with empty sale prices filled from the price basis -> (params, basis or None, warning or None)."""
+    found = price_keys(app, fmt)
+    if not found:
+        return params, None, None
+    keys, unit = found
+    if params.get(keys[1]) is not None:
+        return params, None, None                                  # the user typed a typical price
+    basis = basis or price_basis(app, con, batch)
+    unit = unit or "per pack"
+    label = (read_defaults().get("price_guess") or {}).get("label", "")
+    if basis["basis"] == "cost":
+        return params, dict(basis), basis["why"] + " So the starting guess uses your cost per pack instead."
+    if basis["basis"] == "market":
+        guess = _guess_run(app, fmt, params, keys, batch, fees_obj, entry, basis["pack_cents"] * 10000)
+        if basis["from"] == "box":
+            where = "%s, %s for %d packs on TCGplayer" % (basis["product"] or "a box", money(basis["product_cents"]),
+                                                        basis["packs_per_box"])
+        else:
+            where = "%s on TCGplayer" % (basis["product"] or "a pack")
+        g = read_defaults().get("price_guess") or {}
+        bps = [g.get(k) for k in ("low_bps", "typical_bps", "high_bps")]
+        shares = ("%g%% / %g%% / %g%%" % tuple(b / 100 for b in bps)) if all(isinstance(b, int) for b in bps) \
+            else "100% / 130% / 150%"
+        text = ("The prices %s are a starting guess from the market price, %s a pack (%s; price of %s, from %s): "
+                "low / typical / high = %s of it%s. %s"
+                % (unit, money(basis["pack_cents"]), where, (basis.get("taken_at") or "?")[:10], basis["source"],
+                   shares, "" if fmt in PER_PACK_PRICE else ", for the packs the format uses", label)).strip()
+    else:
+        if fmt in PER_PACK_PRICE:
+            guess = (basis["low_cents"], basis["typical_cents"], basis["high_cents"])
+        else:
+            # a run or a spot is priced from what single packs really sold for, the way calc prices it from a pack
+            ty = (read_defaults().get("price_guess") or {}).get("typical_bps")
+            ty = ty if isinstance(ty, int) and ty > 0 else 13000
+            parts = [_guess_run(app, fmt, params, keys, batch, fees_obj, entry, basis[k] * 10000 * 10000 // ty)
+                     for k in ("low_cents", "typical_cents", "high_cents")]
+            guess = None if None in parts else tuple(p[1] for p in parts)
+        text = ("The prices %s come from your own History: %d real single-pack sales of %s went for %s (low), %s "
+                "(typical) and %s (high) a pack%s."
+                % (unit, basis["n"], basis["set_code"], money(basis["low_cents"]), money(basis["typical_cents"]),
+                   money(basis["high_cents"]), "" if fmt in PER_PACK_PRICE else ", scaled to the packs the format uses"))
+    if not guess or not guess[0] <= guess[1] <= guess[2]:
+        return params, None, None                                  # calc's own guess (and its warning) then
+    out = dict(params)
+    for k, v in zip(keys, guess):
+        if out.get(k) is None:
+            out[k] = v
+    info = dict(basis, low_cents=out[keys[0]], typical_cents=out[keys[1]], high_cents=out[keys[2]], unit=unit)
+    return out, info, text
+
+
+def _with_basis(result, info, text):
+    if isinstance(result, dict) and result.get("allowed", True) and "error" not in result and (info or text):
+        if info:
+            result["price_basis"] = info
+        if text:
+            result["warnings"] = [text] + list(result.get("warnings") or [])
+    return result
+
+
+def plan(app, con, data):
+    only_keys(data, {"batch_id", "format", "params"})
+    batch = need_batch(app, con, data)
+    fmt = data.get("format")
+    if not isinstance(fmt, str) or not fmt:
+        raise BadInput("Pick a format first.")
+    fees = load_fees(app, con)
+    fees_obj = fees_for_calc(app, fees)
+    entry = pullrates.entry(con, batch["set_code"])
+    params, info, text = guess_prices(app, con, fmt, need_params(data.get("params")), batch, fees_obj, entry)
+    result = _with_basis(plain(app.calc.run_format(fmt, params, batch, fees_obj, entry)), info, text)
+    return batch, fees, result
+
+
+def compare(app, con, data):
+    only_keys(data, {"batch_id", "params_by_format"})
+    batch = need_batch(app, con, data)
+    by_format = need_params(data.get("params_by_format"), "params_by_format")
+    for k, v in by_format.items():
+        if v is not None and not isinstance(v, dict):
+            raise BadInput("Send the settings of each format as an object.")
+    fees = load_fees(app, con)
+    fees_obj = fees_for_calc(app, fees)
+    entry = pullrates.entry(con, batch["set_code"])
+    if not by_format:                     # what calc compares when given nothing: every format but giveaways
+        by_format = {s["id"]: {} for s in plain(app.calc.format_specs())
+                     if isinstance(s, dict) and s.get("id") and s.get("id") != "giveaway_plan"}
+    basis, filled, notes = None, {}, {}
+    for fid, p in by_format.items():
+        found = price_keys(app, fid)
+        if basis is None and found and (p or {}).get(found[0][1]) is None:
+            basis = price_basis(app, con, batch)          # looked up once for the whole comparison
+        filled[fid], info, text = guess_prices(app, con, fid, p or {}, batch, fees_obj, entry, basis)
+        notes[fid] = (info, text)
+    out = plain(app.calc.compare(batch, fees_obj, entry, filled, runs=SIM_RUNS, seed=SIM_SEED))
+    for r in out.get("results") or [] if isinstance(out, dict) else []:
+        if isinstance(r, dict) and r.get("format") in notes:
+            _with_basis(r, *notes[r["format"]])
+    return out
+
+
+def summarize(app, session, events):
+    """The maths module's running totals for a session, always with the fees the session STARTED with."""
+    summary = plain(app.calc.live_summary(list(events), fees_for_calc(app, session["fees"]),
+                                          session["cost_per_pack_cents"], session["prediction"]))
+    if not isinstance(summary, dict):
+        raise RuntimeError("live_summary did not return a dict")
+    used = summary.get("packs_used", 0)
+    return summary, used if isinstance(used, int) and not isinstance(used, bool) and used >= 0 else 0
+
+
+def _dig(d, *keys):
+    for k in keys:
+        d = d.get(k) if isinstance(d, dict) else None
+    return d
+
+
+def session_view(con, s, events=True) -> dict:
+    pred, summary = s["prediction"], s["summary"]
+    out = {
+        "id": s["id"], "batch_id": s["batch_id"], "batch_name": s["batch"].get("name", ""),
+        "set_code": s["batch"].get("set_code", ""), "format": s["format"],
+        "label": pred.get("label") or s["format"], "params": s["params"], "started": s["started"],
+        "ended": s["ended"], "rev": s["rev"], "fees": s["fees"], "cost_per_pack_cents": s["cost_per_pack_cents"],
+        "summary": summary, "prediction": pred,
+        "predicted_profit_cents": _dig(pred, "expected", "net_profit_cents"),
+        "real_profit_cents": summary.get("net_profit_cents"),
+        "predicted": {"net_profit_cents": _dig(pred, "expected", "net_profit_cents"),
+                      "profit_per_pack_cents": _dig(pred, "expected", "profit_per_pack_cents"),
+                      "packs_used": _dig(pred, "expected", "packs_used"),
+                      "p10_cents": _dig(pred, "sim", "p10_cents"), "p50_cents": _dig(pred, "sim", "p50_cents"),
+                      "p90_cents": _dig(pred, "sim", "p90_cents"), "p_loss": _dig(pred, "sim", "p_loss")},
+    }
+    if events:
+        out["events"] = [{"seq": seq, "at": at, "event": ev} for seq, at, ev in db.list_events(con, s["id"])]
+        out["event_count"] = len(out["events"])
+    return out
+
+
+def need_session(con, sid):
+    s = db.get_session(con, sid)
+    if s is None:
+        raise NotFound("That rip session no longer exists.")
+    return s
+
+
+def create_session(app, con, data):
+    batch, fees, prediction = plan(app, con, data)
+    if prediction.get("allowed") is False:
+        raise BadInput("That format isn't allowed on Whatnot, so there is no session to run for it.")
+    cost = batch.get("cost_per_pack_cents")
+    if not isinstance(cost, int) or isinstance(cost, bool):
+        raise RuntimeError("batch_cost gave no cost_per_pack_cents")
+    stub = {"fees": fees, "cost_per_pack_cents": cost, "prediction": prediction}
+    summary, _used = summarize(app, stub, [])
+    params = prediction.get("params") if isinstance(prediction.get("params"), dict) else need_params(data.get("params"))
+    sid = db.create_session(con, batch["id"], data["format"], params, prediction, fees, batch, cost, summary)
+    return session_view(con, db.get_session(con, sid))
+
+
+def add_event(app, con, sid, data):
+    ev = clean_event(data["event"] if isinstance(data.get("event"), dict) else data)
+    with app.lock:
+        s = need_session(con, sid)
+        if s["ended"]:
+            raise BadInput("This rip session has ended. Start a new one (or reopen it) to add more.")
+        events = [e for _seq, _at, e in db.list_events(con, sid)] + [ev]
+        summary, used = summarize(app, s, events)        # the maths module may refuse it: nothing is stored then
+        db.add_event(con, sid, ev, summary, used)
+        return session_view(con, db.get_session(con, sid))
+
+
+def undo_event(app, con, sid, seq):
+    with app.lock:
+        s = need_session(con, sid)
+        if s["ended"]:
+            raise BadInput("This rip session has ended, so its events can't be changed. Reopen it first.")
+        rows = db.list_events(con, sid)
+        if not any(r[0] == seq for r in rows):
+            raise NotFound("That event was already removed.")
+        summary, used = summarize(app, s, [e for q, _at, e in rows if q != seq])
+        db.delete_event(con, sid, seq, summary, used)
+        return session_view(con, db.get_session(con, sid))
+
+
+def end_session(app, con, sid, data):
+    only_keys(data, {"reopen"})
+    reopen = data.get("reopen", False)
+    if not isinstance(reopen, bool):
+        raise BadInput("reopen must be true or false.")
+    with app.lock:
+        need_session(con, sid)
+        db.end_session(con, sid, ended=not reopen)
+        return session_view(con, db.get_session(con, sid))
+
+
+def dollars(cents) -> str:
+    """1234 -> '12.34', -5 -> '-0.05' (display only, for the CSV file)."""
+    if isinstance(cents, bool) or not isinstance(cents, int):
+        return ""
+    return "%s%d.%02d" % ("-" if cents < 0 else "", abs(cents) // 100, abs(cents) % 100)
+
+
+def _cell(text):
+    """A text cell that a spreadsheet won't run as a formula."""
+    text = "" if text is None else str(text)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def _label(key):
+    words = key[:-6] if key.endswith("_cents") else key
+    return words.replace("_", " ").capitalize()
+
+
+def session_csv(con, s) -> bytes:
+    """One session as a spreadsheet file: what it is, the totals (real and predicted), then every event."""
+    view = session_view(con, s)
+    buf = io.StringIO(newline="")
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(["YGOMath rip session", s["id"]])
+    w.writerow(["Batch", _cell(view["batch_name"])])
+    w.writerow(["Set", _cell(view["set_code"])])
+    w.writerow(["Format", _cell(view["label"])])
+    w.writerow(["Started (UTC)", s["started"]])
+    w.writerow(["Ended (UTC)", s["ended"] or "still running"])
+    w.writerow(["Cost per pack", dollars(s["cost_per_pack_cents"])])
+    w.writerow([])
+    w.writerow(["What happened (real)", "Value"])
+    for key, value in view["summary"].items():
+        if isinstance(value, (dict, list)):
+            continue
+        w.writerow([_label(key), dollars(value) if key.endswith("_cents") else _cell(value)])
+    w.writerow([])
+    w.writerow(["The estimate made before the show (whole plan)", "Value"])
+    p = view["predicted"]
+    w.writerow(["Expected profit", dollars(p["net_profit_cents"])])
+    w.writerow(["Worst case (1 show in 10 is below this)", dollars(p["p10_cents"])])
+    w.writerow(["Typical", dollars(p["p50_cents"])])
+    w.writerow(["Best case (1 show in 10 is above this)", dollars(p["p90_cents"])])
+    if isinstance(p["p_loss"], (int, float)) and not isinstance(p["p_loss"], bool):
+        w.writerow(["Chance of a loss", "%.1f%%" % (p["p_loss"] * 100)])
+    w.writerow([])
+    w.writerow(["Fees used (as saved when the session started)", "Value"])
+    for key, value in s["fees"].items():
+        if key.endswith("_cents"):
+            w.writerow([_label(key), dollars(value)])
+        elif key.endswith("_bps") and isinstance(value, int):
+            w.writerow([_label(key[:-4]) + " (%)", "%d.%02d" % (value // 100, value % 100)])
+        else:
+            w.writerow([_label(key), _cell(value)])
+    w.writerow([])
+    w.writerow(["#", "Time (UTC)", "What", "Price", "New buyer", "Packs", "Rarity", "Ships alone", "Note"])
+    for row in view["events"]:
+        e = row["event"]
+        money = e.get("price_cents", e.get("prize_cents", e.get("cents")))
+        yn = (lambda v: "" if v is None else ("yes" if v else "no"))
+        w.writerow([row["seq"], row["at"], e.get("type", ""), dollars(money), yn(e.get("new_buyer")),
+                    e.get("packs", e.get("packs_opened", "")), _cell(e.get("rarity", "")), yn(e.get("shipped_alone")),
+                    _cell(e.get("note", ""))])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")       # the mark lets Excel read it as UTF-8
+
+
+# ---------------------------------------------------------------------------------------------
+# Prices and pull rates for the page
+# ---------------------------------------------------------------------------------------------
+SOURCE_NAMES = {"tcgcsv": "TCGCSV", "manual": "typed by you", "newsbot": "Yu-Gi-Oh News Bot (TCGCSV)"}
+
+
+def _named(row):
+    row = dict(row)
+    row["source_id"] = row.get("source")
+    row["source"] = SOURCE_NAMES.get(row.get("source"), row.get("source"))
+    return row
+
+
+def prices_answer(app, con, code):
+    o = prices.overview(con, code or None, app.newsbot_db)
+    o["sealed"] = [_named(r) for r in o["sealed"]]
+    o["prices"] = o["sealed"]                              # the list the page draws
+    o["last_checked"] = o.get("checked_at")
+    if code:
+        o["best"] = {k: _named(v) for k, v in o["best"].items()}
+        o["singles"] = [_named(r) for r in o["singles"]]
+        o["singles_info"]["source"] = SOURCE_NAMES.get(o["singles_info"]["source"], o["singles_info"]["source"])
+    return o
+
+
+def price_code(value, allow_empty=False):
+    if value in (None, "") and allow_empty:
+        return ""
+    code = pullrates.clean_code(value) if isinstance(value, str) else ""
+    if not code:
+        raise BadInput("Pick a set first (a code like BETB).")
+    return code
+
+
+def update_prices(app, con, data):
+    only_keys(data, {"set_code"})
+    code = price_code(data.get("set_code"))
+    entry = pullrates.entry(con, code)
+    res = prices.update_set(con, code, set_name=entry["name"] if entry else None,
+                            group_id=pullrates.tcgcsv_group(code), fetcher=app.fetcher)
+    out = prices_answer(app, con, code)
+    out.update(updated=res["fetched"], offline=res["offline"], message=res["message"] or out.get("message", ""),
+               requests=res["requests"])
+    if res["offline"]:
+        out["error"] = res["message"]                       # the page shows this next to the button
+        return Reply(400, out)
+    return out
+
+
+def manual_price(app, con, data):
+    only_keys(data, {"set_code", "kind", "name", "market_cents"})
+    code = price_code(data.get("set_code"))
+    cents = data.get("market_cents")
+    if isinstance(cents, float) and cents.is_integer():
+        cents = int(cents)
+    try:
+        prices.set_manual(con, code, data.get("kind"), cents, data.get("name") or "")
+    except prices.BadPrice as e:
+        raise BadInput(str(e))
+    out = prices_answer(app, con, code)
+    out["ok"] = True
+    return out
+
+
+def tuning(app, con, code):
+    sales = db.sale_prices(con, code or None)
+    best = prices.best_sealed(prices.sealed_prices(con, code)) if code else {}
+    pack, box = best.get("pack"), best.get("box")
+    pack_cents = pack["market_cents"] if pack and not pack["presale"] else None
+    out = plain(app.calc.tune_prices(sales, pack_cents))
+    if not isinstance(out, dict):
+        out = {}
+    out.update(set_code=code or None, sales=len(sales),
+               market={"pack_cents": pack_cents, "box_cents": box["market_cents"] if box and not box["presale"] else None,
+                       "taken_at": (pack or box or {}).get("taken_at")})
+    guess = (read_defaults().get("price_guess") or {})
+    if out.get("typical_cents") is None and guess.get("label"):
+        out.setdefault("note", guess["label"])
+    return out
+
+
+def settings_answer(app, con, phone=False):
+    fees = load_fees(app, con)
+    age, warn = fees_age(fees)
+    if app.phone:
+        ph = app.phone.status(with_pin=not phone)
+    else:
+        ph = {"enabled": False, "up": False, "note": "The phone page is switched off (--no-phone).", "urls": [], "url": ""}
+    out = {"fees": fees, "fee_check_days": fees.get("fee_check_days"), "fees_age_days": age, "fees_warning": warn,
+           "checked_on": fees.get("checked_on"), "phone": ph, "client": "phone" if phone else "pc",
+           "single_card_prices": "Yu-Gi-Oh News Bot (read-only)" if app.newsbot_db else "TCGCSV",
+           "prices_attribution": prices.ATTRIBUTION}
+    if not phone:
+        out["data_folder"] = str(app.data)
+    return out
+
+
+def put_settings(app, con, data, phone=False):
+    only_keys(data, {"fees", "fee_check_days"}, "setting")
+    current = load_fees(app, con)
+    changes = dict(need_params(data.get("fees"), "fees"))
+    if "fee_check_days" in data:
+        changes["fee_check_days"] = data["fee_check_days"]
+    if not changes:
+        raise BadInput("Nothing to change.")
+    new = check_fees(app, current, changes)
+    with db.tx(con):
+        db.set_setting(con, "fees", new)
+    out = settings_answer(app, con, phone)
+    out["ok"] = True
+    return out
+
+
+def fees_checked(app, con, phone=False):
+    fees = load_fees(app, con)
+    fees["checked_on"] = today().isoformat()
+    with db.tx(con):
+        db.set_setting(con, "fees", fees)
+    out = settings_answer(app, con, phone)
+    out["ok"] = True
+    return out
+
+
+def state(app, con, phone=False):
+    s = settings_answer(app, con, phone)
+    batches = [batch_view(app, con, b, with_market=True) for b in db.list_batches(con)]
+    return {"settings": {k: s[k] for k in s if k not in ("fees", "fees_age_days", "fees_warning")},
+            "fees": s["fees"], "fees_age_days": s["fees_age_days"], "fees_warning": s["fees_warning"],
+            "formats": plain(app.calc.format_specs()), "batches": batches, "sets": pullrates.all_sets(con),
+            "defaults": read_defaults(), "version": __version__, "client": s["client"]}
+
+
+# ---------------------------------------------------------------------------------------------
+# The phone listener (Tailscale) and its PIN      [pattern: Yugioh_NewsBot newsbot/server.py]
+# ---------------------------------------------------------------------------------------------
+def is_tailscale(ip):
+    try:
+        a, b = (int(x) for x in ip.split(".")[:2])
+    except (ValueError, AttributeError):
+        return False
+    return a == 100 and 64 <= b <= 127   # 100.64.0.0/10, the addresses Tailscale hands out
+
+
+def _tailscale_exe():
+    for cand in (r"C:\Program Files\Tailscale\tailscale.exe", r"C:\Program Files (x86)\Tailscale\tailscale.exe"):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def tailscale_dns_name():
+    """This PC's exact MagicDNS name (`tailscale status --json`, Self.DNSName, e.g. pc.tail1234.ts.net), or None."""
+    exe = _tailscale_exe()
+    if not exe:
+        return None
+    try:
+        out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=8,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        name = (json.loads(out).get("Self") or {}).get("DNSName") or ""
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return None
+    name = name.strip().rstrip(".").lower()
+    return name if name.endswith(".ts.net") else None
+
+
+def tailscale_ip():
+    """This PC's Tailscale IPv4 address (`tailscale ip -4`), or None."""
+    exe = _tailscale_exe()
+    if exe:
+        try:
+            out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=8,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            for line in out.split():
+                if is_tailscale(line.strip()):
+                    return line.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # No fallback to Windows' own address list: 100.64.0.0/10 is also handed out by some ISPs and hotspots, so
+    # only an address Tailscale itself reports is used; otherwise the phone page stays off.
+    return None
+
+
+class Phone:
+    """The PIN (data/phone.json), the logged-in phones (cookie sessions, kept in memory) and the lockout."""
+
+    def __init__(self, data_dir, port):
+        self.path = Path(data_dir) / "phone.json"
+        self.port = port
+        self.lock = threading.Lock()
+        self.addr, self.note, self.dns = None, "Starting", None
+        self.fails, self.locked_until = 0, 0.0
+        self.sessions = {}
+        self.pin = None
+        try:
+            pin = json.loads(self.path.read_text(encoding="utf-8")).get("pin")
+            if isinstance(pin, str) and re.fullmatch(r"\d{6}", pin):
+                self.pin = pin
+        except (OSError, ValueError, AttributeError):
+            pass
+        if self.pin is None:
+            self.new_pin()
+
+    def new_pin(self):
+        with self.lock:
+            self.pin = "%06d" % secrets.randbelow(10 ** 6)
+            self.fails, self.locked_until = 0, 0.0
+            self.sessions.clear()          # every phone logs in again with the new PIN
+            tmp = self.path.with_name("phone.json.%s.tmp" % secrets.token_hex(4))
+            tmp.write_text(json.dumps({"pin": self.pin}), encoding="utf-8")
+            os.replace(tmp, self.path)
+
+    def login(self, given):
+        """(verdict, token): verdict 'ok' | 'wrong' | 'locked'."""
+        with self.lock:
+            now = time.monotonic()
+            if now < self.locked_until:
+                return "locked", None
+            if isinstance(given, str) and secrets.compare_digest(given.encode("utf-8"), self.pin.encode("utf-8")):
+                self.fails = 0
+                token = secrets.token_urlsafe(32)
+                self.sessions[token] = time.time() + SESSION_DAYS * 86400
+                return "ok", token
+            self.fails += 1
+            if self.fails >= PIN_TRIES:
+                self.fails, self.locked_until = 0, now + PIN_LOCK
+                return "locked", None
+            return "wrong", None
+
+    def session_ok(self, token):
+        if not token:
+            return False
+        with self.lock:
+            exp = self.sessions.get(token)
+            if exp is None:
+                return False
+            if exp < time.time():
+                del self.sessions[token]
+                return False
+            return True
+
+    def logout(self, token):
+        with self.lock:
+            self.sessions.pop(token, None)
+
+    def set(self, addr, note, dns=None):
+        with self.lock:
+            self.addr, self.note, self.dns = addr, note, dns
+
+    def status(self, with_pin=False):
+        with self.lock:
+            urls = []
+            if self.addr:
+                if self.dns:
+                    urls.append("http://%s:%d/" % (self.dns, self.port))
+                if is_tailscale(self.addr):
+                    urls.append("http://%s:%d/" % (socket.gethostname().lower(), self.port))
+                urls.append("http://%s:%d/" % (self.addr, self.port))
+            out = {"enabled": True, "up": self.addr is not None, "note": self.note, "port": self.port,
+                   "address": self.addr, "urls": urls, "url": urls[0] if urls else "",
+                   "locked": time.monotonic() < self.locked_until, "phones_logged_in": len(self.sessions)}
+            if with_pin:
+                out["pin"] = self.pin
+            return out
+
+
+def run_phone(app, fixed_host=None, stop=None):
+    """Keeps the phone listener on the Tailscale address: waits while Tailscale is off and follows the address
+    if it changes. fixed_host pins it to one address (tests only). stop: a threading.Event that ends it."""
+    phone, announced = app.phone, None
+    stop = stop or threading.Event()
+    while not stop.is_set():
+        ip = fixed_host or tailscale_ip()
+        if not ip:
+            phone.set(None, "Tailscale is off on this PC, so the phone page is off")
+            if announced != "off":
+                app.log("Phone page: no Tailscale address on this PC, so there is no phone listener (checking every %d s)."
+                        % PHONE_RECHECK)
+                announced = "off"
+            stop.wait(PHONE_RECHECK)
+            continue
+        try:
+            httpd = Server((ip, phone.port), PhoneHandler)
+        except OSError as e:
+            phone.set(None, "Could not listen on %s:%d (%s)" % (ip, phone.port, e))
+            if announced != "err":
+                app.log("Phone page: could not listen on %s:%d (%s)" % (ip, phone.port, e))
+                announced = "err"
+            stop.wait(PHONE_RECHECK)
+            continue
+        httpd.app = app
+        # the one exact MagicDNS name the phone page answers to besides its address
+        httpd.dns_name = None if fixed_host else tailscale_dns_name()
+        phone.set(ip, "", httpd.dns_name)
+        app.log("Phone page: http://%s:%d/ (Tailscale only, PIN on the PC's Settings tab)" % (ip, phone.port))
+        announced = "up"
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        while not stop.is_set() and (fixed_host or tailscale_ip() == ip):
+            stop.wait(PHONE_RECHECK)
+        httpd.shutdown()
+        httpd.server_close()
+        if not stop.is_set():
+            app.log("Phone page: the Tailscale address changed, moving.")
+
+
+# ---------------------------------------------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------------------------------------------
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False   # a second copy must fail loudly, never share the port
+    request_queue_size = 64
+    app = None
+    dns_name = None
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def handle_error(self, request, client_address):
+        pass      # a phone that dropped its connection mid-answer is not worth a traceback in the log
+
+
+ID = r"(\d{1,9})"
+ROUTES = [
+    # method, path pattern, handler name, PC only?
+    ("GET", r"/api/ping", "api_ping", False),
+    ("GET", r"/api/state", "api_state", False),
+    ("POST", r"/api/batches", "api_batch_add", False),
+    ("PUT", r"/api/batches/" + ID, "api_batch_change", False),
+    ("DELETE", r"/api/batches/" + ID, "api_batch_archive", False),
+    ("POST", r"/api/plan", "api_plan", False),
+    ("POST", r"/api/compare", "api_compare", False),
+    ("GET", r"/api/sessions", "api_sessions", False),
+    ("POST", r"/api/sessions", "api_session_start", False),
+    ("GET", r"/api/sessions/" + ID, "api_session", False),
+    ("GET", r"/api/sessions/" + ID + r"/csv", "api_session_csv", False),
+    ("POST", r"/api/sessions/" + ID + r"/events", "api_event_add", False),
+    ("DELETE", r"/api/sessions/" + ID + r"/events/" + ID, "api_event_undo", False),
+    ("POST", r"/api/sessions/" + ID + r"/end", "api_session_end", False),
+    ("GET", r"/api/settings", "api_settings", False),
+    ("PUT", r"/api/settings", "api_settings_put", False),
+    ("POST", r"/api/settings/fees-checked", "api_fees_checked", False),
+    ("POST", r"/api/settings/new-pin", "api_new_pin", True),
+    ("GET", r"/api/prices", "api_prices", False),
+    ("POST", r"/api/prices/update", "api_prices_update", False),
+    ("PUT", r"/api/prices/manual", "api_prices_manual", False),
+    ("GET", r"/api/pullrates", "api_pullrates", False),
+    ("GET", r"/api/pullrates/([A-Za-z0-9-]{2,16})", "api_pullrate", False),
+    ("PUT", r"/api/pullrates/([A-Za-z0-9-]{2,16})", "api_pullrate_put", False),
+    ("GET", r"/api/tuning", "api_tuning", False),
+    ("POST", r"/api/login", "api_login", False),
+    ("POST", r"/api/logout", "api_logout", False),
+    ("POST", r"/api/quit", "api_quit", True),
+]
+ROUTES = [(m, re.compile(p), h, pc) for m, p, h, pc in ROUTES]
+OPEN_TO_PHONE = {"api_login"}          # reachable before the PIN
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = SERVER_NAME
+    sys_version = ""
+    protocol_version = "HTTP/1.1"
+    phone = False
+    timeout = 15          # a half-sent request can't hold a server thread forever
+
+    @property
+    def app(self):
+        return self.server.app
+
+    def log_message(self, fmt, *args):
+        pass   # quiet: the log is for errors and starts
+
+    # -- answers ---------------------------------------------------------------------------
+    def _send(self, code, body, ctype, extra=None, cache="no-store"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        # same-origin, not no-referrer: with no-referrer a browser sends "Origin: null" on our own page's POSTs
+        self.send_header("Referrer-Policy", "same-origin")
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy", CSP)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        if code >= 400 and "Connection" not in (extra or {}):
+            # a refused request may leave its body unread: never read it as the next request
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def send_json(self, code, obj, extra=None):
+        try:
+            body = json.dumps(obj, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError):
+            # the page must never be handed NaN / Infinity or something that isn't data
+            self.app.log("An answer for %s could not be written as JSON (NaN, Infinity or a non-data value)." % self.path)
+            code, body = 500, json.dumps({"error": "YGOMath worked out a number it can't show. Nothing was saved; "
+                                                   "check the numbers you typed and try again."}).encode("utf-8")
+        self._send(code, body, "application/json; charset=utf-8", extra)
+
+    def send_text(self, code, text):
+        self.close_connection = True
+        self._send(code, text.encode("utf-8"), "text/plain; charset=utf-8", {"Connection": "close"})
+
+    # -- who is asking ---------------------------------------------------------------------
+    def own_hosts(self):
+        port = self.server.server_address[1]
+        return {"127.0.0.1:%d" % port, "localhost:%d" % port}
+
+    def host_ok(self):
+        return (self.headers.get("Host") or "").lower() in self.own_hosts()
+
+    def own_origins(self):
+        return {"http://" + h for h in self.own_hosts()}
+
+    def write_ok(self):
+        """A changing request must come from our own page (see the top of this file)."""
+        origin = self.headers.get("Origin")
+        if origin is not None and origin.lower() not in self.own_origins():
+            return False
+        site = self.headers.get("Sec-Fetch-Site")
+        return site is None or site.lower() in ("same-origin", "none")
+
+    # -- files -----------------------------------------------------------------------------
+    def serve_web(self, rel):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*", rel):
+            return self.send_text(404, "Not found")
+        full = paths.WEB / rel
+        ext = full.suffix.lower()
+        if ext not in TYPES:
+            return self.send_text(404, "Not found")
+        if not full.is_file():
+            if rel == "index.html":
+                return self._send(200, NO_PAGE.encode("utf-8"), TYPES[".html"])
+            return self.send_text(404, "Not found")
+        self._send(200, full.read_bytes(), TYPES[ext], cache="no-cache")
+
+    # -- entry points ----------------------------------------------------------------------
+    def do_GET(self):
+        self.handle_request("GET")
+
+    def do_HEAD(self):
+        self.handle_request("GET")
+
+    def do_POST(self):
+        self.handle_request("POST")
+
+    def do_PUT(self):
+        self.handle_request("PUT")
+
+    def do_DELETE(self):
+        self.handle_request("DELETE")
+
+    def gate(self, method, path):
+        """Phone only: the PIN wall. True = carry on."""
+        return True
+
+    def handle_request(self, method):
+        try:
+            if not self.host_ok():
+                return self.send_text(403, "Forbidden")
+            path = urllib.parse.urlsplit(self.path).path
+            if method != "GET" and not self.write_ok():
+                return self.send_json(403, {"error": "That request did not come from the YGOMath page."})
+            if not self.gate(method, path):
+                return
+            if not path.startswith("/api/"):
+                if method != "GET":
+                    return self.send_json(404, {"error": "Not found"})
+                if path in ("/", "/index.html"):
+                    return self.serve_web("index.html")
+                if path == "/login":
+                    return self.serve_web("login.html")
+                return self.serve_web(path.lstrip("/"))
+            self.api(method, path)
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+        except Exception:
+            self.app.log("Unexpected problem on %s %s:\n%s" % (method, self.path.split("?")[0], traceback.format_exc(limit=8)))
+            try:
+                self.send_json(500, {"error": "Something went wrong inside YGOMath. Nothing was lost; try again."})
+            except Exception:
+                self.close_connection = True
+
+    # -- the API ---------------------------------------------------------------------------
+    def read_json(self):
+        if self.headers.get("Transfer-Encoding"):
+            raise BadInput("Send a plain body with a length.")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise BadInput("Bad length.")
+        if n < 0 or n > JSON_MAX:
+            raise BadInput("That request is too big.")
+        if n == 0:
+            return {}
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            raise BadInput("Send JSON (Content-Type: application/json).")
+        raw = self.rfile.read(n)
+
+        def no_const(name):
+            raise BadInput("One of the numbers sent is not a real number, which is not allowed.")
+        try:
+            data = json.loads(raw.decode("utf-8"), parse_constant=no_const)
+        except BadInput:
+            raise
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            raise BadInput("That was not valid JSON.")
+        if not isinstance(data, dict):
+            raise BadInput("Send a JSON object.")
+        return data
+
+    def api(self, method, path):
+        found, other_method = None, False
+        for m, pattern, name, pc_only in ROUTES:
+            hit = pattern.fullmatch(path)
+            if not hit:
+                continue
+            if m != method:
+                other_method = True
+                continue
+            found = (name, pc_only, hit)
+            break
+        if found is None or (found[1] and self.phone) or (found[0] in ("api_login", "api_logout") and not self.phone):
+            return self.send_json(405 if other_method and found is None else 404, {"error": "Not found"})
+        name, _pc, hit = found
+        self.query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        con = None
+        try:
+            data = self.read_json() if method != "GET" else {}
+            con = self.app.db()
+            answer = getattr(self, name)(con, data, *hit.groups())
+        except BadInput as e:
+            return self.send_json(400, {"error": str(e)})
+        except NotFound as e:
+            return self.send_json(404, {"error": str(e)})
+        except pullrates.BadRates as e:
+            return self.send_json(400, {"error": str(e)})
+        except sqlite3.Error as e:
+            self.app.log("database error on %s %s: %s" % (method, path, e))
+            return self.send_json(503, {"error": "The database is busy. Nothing was saved; try again in a moment."})
+        except Exception as e:
+            if self.app.is_validation_error(e):
+                out = {"error": str(e) or "One of the numbers can't be used."}
+                if isinstance(getattr(e, "field", None), str):
+                    out["field"] = e.field              # which box the message belongs to
+                return self.send_json(400, out)
+            raise
+        finally:
+            if con is not None:
+                con.close()
+        if isinstance(answer, Reply):
+            if answer.body is not None:
+                self._send(answer.code, answer.body, answer.ctype, answer.headers)
+            else:
+                self.send_json(answer.code, answer.obj, answer.headers)
+            if answer.after:
+                answer.after()
+            return
+        self.send_json(200, answer)
+
+    def qs(self, name, default=""):
+        return (self.query.get(name, [default])[0] or default)[:100]
+
+    def api_ping(self, con, data):
+        return {"app": SERVER_NAME, "version": __version__}
+
+    def api_state(self, con, data):
+        return state(self.app, con, self.phone)
+
+    def api_batch_add(self, con, data):
+        fields = clean_batch(self.app, con, data)
+        bid = db.add_batch(con, fields)
+        return batch_view(self.app, con, db.get_batch(con, bid), with_market=True)
+
+    def api_batch_change(self, con, data, bid):
+        old = db.get_batch(con, int(bid))
+        if old is None:
+            raise NotFound("That batch no longer exists.")
+        fields = clean_batch(self.app, con, data, old)
+        if data.get("packs_left") is not None:
+            packs = fields["quantity"] * fields["packs_per_unit"]           # a count of packs, not money
+            left = as_int(data["packs_left"], "Packs left", 0, packs)
+            fields["packs_adjust"] = left - (packs - old["packs_used"])
+        db.update_batch(con, int(bid), fields)
+        return batch_view(self.app, con, db.get_batch(con, int(bid)), with_market=True)
+
+    def api_batch_archive(self, con, data, bid):
+        if not db.archive_batch(con, int(bid)):
+            raise NotFound("That batch no longer exists.")
+        return {"ok": True}
+
+    def api_plan(self, con, data):
+        return plan(self.app, con, data)[2]
+
+    def api_compare(self, con, data):
+        return compare(self.app, con, data)
+
+    def api_sessions(self, con, data):
+        return {"sessions": [session_view(con, s) for s in db.list_sessions(con, limit=SESSIONS_LISTED)]}
+
+    def api_session_start(self, con, data):
+        return create_session(self.app, con, data)
+
+    def api_session(self, con, data, sid):
+        return session_view(con, need_session(con, int(sid)))
+
+    def api_session_csv(self, con, data, sid):
+        s = need_session(con, int(sid))
+        name = "ygomath-session-%d-%s.csv" % (s["id"], s["started"][:10])
+        return Reply(200, body=session_csv(con, s), ctype="text/csv; charset=utf-8",
+                     headers={"Content-Disposition": 'attachment; filename="%s"' % name})
+
+    def api_event_add(self, con, data, sid):
+        return add_event(self.app, con, int(sid), data)
+
+    def api_event_undo(self, con, data, sid, seq):
+        return undo_event(self.app, con, int(sid), int(seq))
+
+    def api_session_end(self, con, data, sid):
+        return end_session(self.app, con, int(sid), data)
+
+    def api_settings(self, con, data):
+        return settings_answer(self.app, con, self.phone)
+
+    def api_settings_put(self, con, data):
+        return put_settings(self.app, con, data, self.phone)
+
+    def api_fees_checked(self, con, data):
+        return fees_checked(self.app, con, self.phone)
+
+    def api_new_pin(self, con, data):
+        if not self.app.phone:
+            raise BadInput("The phone page is switched off.")
+        self.app.phone.new_pin()
+        out = settings_answer(self.app, con, False)
+        out["ok"] = True
+        return out
+
+    def api_prices(self, con, data):
+        return prices_answer(self.app, con, price_code(self.qs("set_code"), allow_empty=True))
+
+    def api_prices_update(self, con, data):
+        return update_prices(self.app, con, data)
+
+    def api_prices_manual(self, con, data):
+        return manual_price(self.app, con, data)
+
+    def api_pullrates(self, con, data):
+        b = pullrates.builtin()
+        return {"checked": b.get("checked"), "notes": b.get("notes", ""), "sets": pullrates.all_sets(con)}
+
+    def api_pullrate(self, con, data, code):
+        entry = pullrates.entry(con, code)
+        if entry is None:
+            raise NotFound("YGOMath has no pull rates for %s yet. You can add your own." % code.upper())
+        return entry
+
+    def api_pullrate_put(self, con, data, code):
+        entry = pullrates.save_override(con, code, data)
+        if entry is None:
+            return {"ok": True, "code": code.upper(), "removed": True, "rarities": []}
+        return dict(entry, ok=True)
+
+    def api_tuning(self, con, data):
+        return tuning(self.app, con, price_code(self.qs("set_code"), allow_empty=True))
+
+    def api_quit(self, con, data):
+        if data:
+            raise BadInput("Send {}.")
+        self.app.log("Stopping (asked by launch.pyw --stop).")
+        return Reply(200, {"ok": True},
+                     after=lambda: threading.Thread(target=self.server.shutdown, daemon=True).start())
+
+
+class PhoneHandler(Handler):
+    """The phone (http://<Tailscale name or address>:5481/): the same page and API after a PIN login.
+    Not for the phone: seeing or changing the PIN, the data folder path, stopping the server."""
+    phone = True
+    OPEN_FILES = {"login.html", "login.js", "login.css", "app.css", "icon.svg", "icon.png", "favicon.ico"}
+
+    def own_hosts(self):
+        host, port = self.server.server_address[:2]
+        hosts = {"%s:%d" % (host, port), "%s:%d" % (socket.gethostname().lower(), port)}
+        dns = getattr(self.server, "dns_name", None)    # the exact name from Tailscale, not any <pc>.*.ts.net
+        if dns:
+            hosts.add("%s:%d" % (dns, port))
+        return hosts
+
+    def token(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE:
+                return v
+        return ""
+
+    def gate(self, method, path):
+        phone = self.app.phone
+        if method == "GET" and path.lstrip("/") in self.OPEN_FILES:
+            return True
+        if method == "POST" and path == "/api/login":
+            return True
+        if phone.session_ok(self.token()):
+            if method == "GET" and path == "/login":
+                self._send(303, b"", "text/plain", {"Location": "/"})
+                return False
+            return True
+        if path.startswith("/api/"):
+            self.send_json(401, {"error": "Log in with the PIN first.", "login": True})
+        elif method == "GET" and path in ("/", "/index.html", "/login"):
+            self.serve_web("login.html")
+        else:
+            self.send_text(404, "Not found")
+        return False
+
+    def api_login(self, con, data):
+        if set(data) != {"pin"} or not isinstance(data["pin"], str) or len(data["pin"]) > 20:
+            raise BadInput("Type the 6-digit PIN shown on the PC's Settings tab.")
+        verdict, token = self.app.phone.login(data["pin"].strip())
+        if verdict == "ok":
+            cookie = "%s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict" % (COOKIE, token, SESSION_DAYS * 86400)
+            return Reply(200, {"ok": True}, headers={"Set-Cookie": cookie})
+        if verdict == "locked":
+            return Reply(429, {"error": "Too many wrong PINs. Wait 5 minutes, or press New PIN on the PC's Settings tab."})
+        return Reply(401, {"error": "Wrong PIN."})
+
+    def api_logout(self, con, data):
+        self.app.phone.logout(self.token())
+        return Reply(200, {"ok": True},
+                     headers={"Set-Cookie": "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict" % COOKIE})
+
+
+# ---------------------------------------------------------------------------------------------
+# Start
+# ---------------------------------------------------------------------------------------------
+def start(data_dir=None, port=PORT, phone_port=PHONE_PORT, phone_host=None, log=None, calc=None, fetcher=None,
+          newsbot_db="auto"):
+    """Take the PC port, THEN open / upgrade the database, then start the phone watcher. Returns the PC server
+    (call serve_forever on it; its .app holds the shared state, .stop_phone ends the phone watcher).
+    Tests call this in-process with their own calc stand-in, fetcher and temp folder."""
+    log = log or print
+    data = paths.data_dir(data_dir)
+    if calc is None:
+        calc = importlib.import_module("ygomath.calc")
+    if newsbot_db == "auto":
+        # the real News Bot database is read only next to the real data folder, never from a test's temp folder
+        newsbot_db = paths.newsbot_db_path() if paths.is_live(data) else None
+    httpd = Server(("127.0.0.1", port), Handler)      # the port first: a second copy stops here, before the database
+    try:
+        db.init(data)
+        app = App(data, calc, log, fetcher, newsbot_db)
+        httpd.app = app
+        app.pc_server = httpd
+        httpd.stop_phone = threading.Event()
+        if phone_port:
+            app.phone = Phone(data, phone_port)
+            threading.Thread(target=run_phone, args=(app, phone_host, httpd.stop_phone), daemon=True).start()
+        else:
+            log("Phone page: off (--no-phone).")
+    except BaseException:
+        httpd.server_close()
+        raise
+    return httpd
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="YGOMath: Whatnot rip-profit calculator (server)")
+    ap.add_argument("--data", default=None, help="data folder (default: the project's data folder, or YGOMATH_DATA)")
+    ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--phone-port", type=int, default=PHONE_PORT)
+    ap.add_argument("--no-phone", action="store_true", help="no phone listener")
+    ap.add_argument("--phone-host", default=None, help=argparse.SUPPRESS)   # tests only: listen here instead of Tailscale
+    args = ap.parse_args(argv)
+    if args.phone_host and args.phone_host != "127.0.0.1" and not is_tailscale(args.phone_host):
+        ap.error("--phone-host must be a Tailscale address (or 127.0.0.1 for tests)")
+
+    def log(msg):
+        print("%s  %s" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg), flush=True)
+
+    try:
+        httpd = start(args.data, args.port, 0 if args.no_phone else args.phone_port, args.phone_host, log=log)
+    except OSError as e:
+        log("Could not start on port %d: %s. Is YGOMath already running?" % (args.port, e))
+        sys.exit(1)
+    except ImportError as e:
+        log("Could not start: the maths module (ygomath/calc.py) is missing or broken: %s" % e)
+        sys.exit(1)
+    log("YGOMath %s: http://127.0.0.1:%d/  (data: %s)" % (__version__, args.port, httpd.app.data))
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.stop_phone.set()
+        httpd.server_close()
+        log("Stopped.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,48 @@
+# YGOMath
+
+Rip profit calculator for the owner's Yu-Gi-Oh! Whatnot streams: product cost in, every allowed rip format out as
+expected profit, range, chance of a loss and break-even after Whatnot's fees; Live mode on the iPhone during a
+stream; History of real against predicted. The owner is not a programmer: explain in plain words, finish end to end.
+
+## Read first
+- `PROGRESS.md` (log + where it stands), `WORKFLOW.md` (who built what). `WORKFLOW.html` is the picture of how the
+  project was built, drawn from `workflow.json` by `_brain/workflow.py` on each /save-progress: edit the JSON, never
+  the HTML.
+- `CONTRACT.md` (file layout, integer cents, basis points, API, result shape), `PLAN.md` (what the owner approved),
+  `RESEARCH.md` (every fee, pull rate and price source with URL and date), `HOW_TO_USE.md`, `README.md`.
+- `specs/`: briefs, station reports, review verdicts and fixes (VERDICT-calc, FIX-calc, RECHECK-*).
+
+## Layout
+- `ygomath/calc.py`: ALL maths (fees per order, hit model, every format, Monte Carlo, break-even, live summary).
+- `ygomath/server.py` (API + phone listener), `db.py` (SQLite), `prices.py` (TCGCSV + NewsBot read-only),
+  `pullrates.py` + `pull_rates.json` (21 products), `defaults.json` (fees with source + date), `paths.py`.
+- `web/`: the page (vanilla JS, no libraries); `mock.js` = canned answers for `?mock=1`.
+- `launch.pyw` (no-window start/stop), `tools/install.py` (shortcuts), `tools/phone_firewall.py` (prints the admin
+  command), `tools/build_pull_rates.py` (research JSON -> `ygomath/pull_rates.json`).
+- `data/` (not shared): `ygomath.db`, `phone.json` (PIN), `server.log`, `ygomath.ico`.
+- `research/` full research notes; `tests/` unit tests + `e2e_check.py`.
+
+## Commands
+- Start / stop: Desktop "YGOMath" (or `pythonw launch.pyw`), Start menu "Stop YGOMath" (`pythonw launch.pyw --stop`),
+  after code changes `pythonw launch.pyw --restart` (ask the owner first: it may be in use on a stream).
+- Tests: `python -m unittest discover -s tests` (185, no internet); `python tests\e2e_check.py` (real server on port
+  5487, throwaway data folder, screenshots to `specs/shots/e2e-*.png`).
+- PC http://127.0.0.1:5480/, phone on the Tailscale address :5481. Test ports 5482-5489.
+
+## Rules
+- Money is integer cents, rates integer basis points, everywhere; maths only in `calc.py`, the page shows what the
+  API returns. Every result shows its range and chance of a loss; never "guaranteed profit".
+- Never open or print `data/phone.json` (the PIN). NewsBot's database is opened read-only (`?mode=ro`), nothing else
+  in its data folder. Never log in to or automate the owner's Whatnot account.
+- TCGCSV rules: custom User-Agent, check `last-updated.txt` first, 100 ms between requests, once a day per set.
+- Every fee, pull rate and price default needs a cited source and date (RESEARCH.md); unknowns say "not confirmed".
+- Pack battles and hit-or-refund stay greyed out (Whatnot's Gambling and Card Breaks policies).
+
+## Gotchas
+- Each fee is rounded on its own, so the seller's take can drop a cent when the price rises: break-even scans down
+  after bisection. Don't "simplify" it back to plain bisection.
+- Core sets: Secrets/Ultras are k per box placed in random packs (one foil slot), Starlight a per-pack chance;
+  Rarity Collection odds are official per-slot chances and stay independent.
+- Per-show pack limit is 2 x the stock limit (10,000), so open-more can finish a full stock's last run.
+- After changing how a default is chosen (server) re-read the help lines in `calc.format_specs()`: they drifted once.
+- Briefs passed with nodeterm `--prompt-file` are cut at the first double quote: keep quotes out of briefs.

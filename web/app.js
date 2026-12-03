@@ -1,0 +1,1561 @@
+/* YGOMath screens. Vanilla JS, no libraries.
+   The page never does money maths: it converts what you type ("4.50" -> 450 cents, "8" % -> 800 bps),
+   sends it to the API and shows what comes back. */
+(function () {
+  'use strict';
+
+  var MOCK = /[?&]mock=1/.test(location.search);
+  var TABS = ['inventory', 'plan', 'compare', 'live', 'history', 'settings'];
+  var S = {
+    state: null, tab: null,
+    plan: { batchId: null, formatId: null, form: null, result: null },
+    live: { id: null, data: null, sig: '', posting: false, gen: 0, timer: null, ui: null },
+    uid: 0
+  };
+
+  /* ---------- small helpers ---------- */
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function clean(t) {
+    if (t == null) return '';
+    return String(t).replace(/\b(NaN|-?Infinity|undefined|null)\b/g, '—');
+  }
+  function el(tag, props) {
+    var n = document.createElement(tag), i, k;
+    props = props || {};
+    for (k in props) {
+      if (!Object.prototype.hasOwnProperty.call(props, k)) continue;
+      var v = props[k];
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = clean(v);
+      else if (k.slice(0, 2) === 'on') n.addEventListener(k.slice(2), v);
+      else if (k === 'value') n.value = v;
+      else if (k === 'checked' || k === 'disabled' || k === 'hidden' || k === 'open') n[k] = !!v;
+      else n.setAttribute(k, v === true ? '' : v);
+    }
+    for (i = 2; i < arguments.length; i++) add(n, arguments[i]);
+    return n;
+  }
+  function add(n, kid) {
+    if (kid == null || kid === false) return;
+    if (Array.isArray(kid)) { kid.forEach(function (x) { add(n, x); }); return; }
+    n.appendChild(typeof kid === 'string' || typeof kid === 'number' ? document.createTextNode(clean(kid)) : kid);
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); return n; }
+  function svg(tag, attrs) {
+    var n = document.createElementNS('http://www.w3.org/2000/svg', tag), k;
+    for (k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, attrs[k]);
+    for (var i = 2; i < arguments.length; i++) if (arguments[i]) n.appendChild(arguments[i]);
+    return n;
+  }
+  function store(key, val) {
+    try {
+      if (val === undefined) { var raw = localStorage.getItem('ygomath.' + key); return raw == null ? null : JSON.parse(raw); }
+      localStorage.setItem('ygomath.' + key, JSON.stringify(val));
+    } catch (e) { /* private mode: nothing is remembered, the app still works */ }
+    return null;
+  }
+
+  /* ---------- numbers: show ---------- */
+  function isNum(x) { return typeof x === 'number' && isFinite(x); }
+  function trimZeros(s) { return s.indexOf('.') < 0 ? s : s.replace(/0+$/, '').replace(/\.$/, ''); }
+  function money(c) {
+    if (!isNum(c)) return '—';
+    var n = Math.round(c), neg = n < 0;
+    n = Math.abs(n);
+    var r = n % 100;
+    return (neg ? '-' : '') + '$' + Math.floor(n / 100).toLocaleString('en-US') + '.' + (r < 10 ? '0' : '') + r;
+  }
+  function moneyShort(c) {
+    if (!isNum(c)) return '—';
+    var d = Math.round(c / 100);
+    return (d < 0 ? '-$' : '$') + Math.abs(d).toLocaleString('en-US');
+  }
+  function pct(bps) { return isNum(bps) ? trimZeros((bps / 100).toFixed(2)) + '%' : '—'; }
+  function chance(p) {
+    if (!isNum(p)) return '—';
+    if (p <= 0) return '0%';
+    if (p >= 1) return '100%';
+    if (p < 0.01) return 'under 1%';
+    if (p > 0.99) return 'over 99%';
+    return Math.round(p * 100) + '%';
+  }
+  function num(x) {
+    if (!isNum(x)) return '—';
+    return Number.isInteger(x) ? x.toLocaleString('en-US') : trimZeros(x.toFixed(2));
+  }
+  function when(iso, withTime) {
+    if (!iso) return '';
+    var d = new Date(String(iso).length === 10 ? iso + 'T12:00:00' : iso);
+    if (isNaN(d.getTime())) return clean(iso);
+    var day = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+    if (!withTime) return day;
+    return day + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+  function clock(iso) {
+    var d = new Date(iso);
+    if (!iso || isNaN(d.getTime())) return '';
+    return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+
+  /* ---------- numbers: read what was typed ---------- */
+  function tidy(s) { return String(s == null ? '' : s).replace(/[\s,]/g, ''); }
+  function parseMoney(s) {
+    var t = tidy(s).replace(/^\$/, '').replace(/\$$/, '');
+    if (t === '') return { empty: true };
+    var m = /^(\d*)(?:\.(\d*))?$/.exec(t);
+    if (!m || (m[1] === '' && !m[2])) return { msg: 'Type an amount in dollars, like 4.50' };
+    if ((m[2] || '').length > 2) return { msg: 'Dollars and cents only, like 4.50' };
+    var whole = m[1] === '' ? 0 : parseInt(m[1], 10);
+    if (whole > 100000000) return { msg: 'That amount is too large.' };
+    return { value: whole * 100 + parseInt(((m[2] || '') + '00').slice(0, 2), 10) };
+  }
+  function parsePercent(s) {
+    var t = tidy(s).replace(/%$/, '');
+    if (t === '') return { empty: true };
+    var m = /^(\d*)(?:\.(\d*))?$/.exec(t);
+    if (!m || (m[1] === '' && !m[2])) return { msg: 'Type a percent, like 8' };
+    if ((m[2] || '').length > 2) return { msg: 'At most 2 decimals, like 2.90' };
+    return { value: (m[1] === '' ? 0 : parseInt(m[1], 10)) * 100 + parseInt(((m[2] || '') + '00').slice(0, 2), 10) };
+  }
+  function parseChance(s) {
+    var t = tidy(s).replace(/%$/, '');
+    if (t === '') return { empty: true };
+    if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) return { msg: 'Type a percent, like 4.2' };
+    var v = parseFloat(t);
+    if (!isFinite(v) || v < 0 || v > 100) return { msg: 'Must be between 0 and 100.' };
+    return { value: v / 100 };
+  }
+  function parseWhole(s) {
+    var t = tidy(s);
+    if (t === '') return { empty: true };
+    if (!/^\d+$/.test(t)) return { msg: 'Type a whole number, like 24' };
+    var v = parseInt(t, 10);
+    if (v > 100000000) return { msg: 'That number is too large.' };
+    return { value: v };
+  }
+  function parseDecimal(s) {
+    var t = tidy(s);
+    if (t === '') return { empty: true };
+    if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) return { msg: 'Type a number, like 1.5' };
+    var v = parseFloat(t);
+    return isFinite(v) ? { value: v } : { msg: 'Type a number, like 1.5' };
+  }
+  var TYPES = {
+    cents: { parse: parseMoney, show: function (v) { return isNum(v) ? money(v).replace('$', '').replace(/,/g, '') : ''; }, pre: '$', mode: 'decimal', fmt: money },
+    bps: { parse: parsePercent, show: function (v) { return isNum(v) ? trimZeros((v / 100).toFixed(2)) : ''; }, post: '%', mode: 'decimal', fmt: pct },
+    prob: { parse: parseChance, show: function (v) { return isNum(v) ? trimZeros((v * 100).toFixed(4)) : ''; }, post: '%', mode: 'decimal', fmt: function (v) { return trimZeros((v * 100).toFixed(2)) + '%'; } },
+    int: { parse: parseWhole, show: function (v) { return isNum(v) ? String(v) : ''; }, mode: 'numeric', fmt: num },
+    float: { parse: parseDecimal, show: function (v) { return isNum(v) ? trimZeros(v.toFixed(4)) : ''; }, mode: 'decimal', fmt: num }
+  };
+  TYPES.number = TYPES.float;
+  TYPES.decimal = TYPES.float;
+
+  var CHOICE_WORDS = {
+    auction: 'Auction', bin: 'Buy it now', refund: 'Refund the buyer', open_more: 'Open more product',
+    random: 'Random', pick: 'Pick your number', keep: 'Keep the packs', cancel: 'Cancel the break',
+    ultra_up: 'Ultra and up', secret_up: 'Secret and up', chase: 'Chase cards only',
+    per_order: 'On every pack won', per_buyer: 'Once per buyer per show',
+    box: 'Box', 'case': 'Case', pack: 'Loose packs', tin: 'Tin', other: 'Other'
+  };
+  function words(v) {
+    if (Object.prototype.hasOwnProperty.call(CHOICE_WORDS, v)) return CHOICE_WORDS[v];
+    var t = String(v).replace(/_/g, ' ');
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+
+  /* ---------- API ---------- */
+  function ApiError(msg, status, field) { this.message = msg; this.status = status; this.field = field || null; }
+  function api(method, path, body) {
+    if (MOCK) {
+      return new Promise(function (resolve, reject) {
+        setTimeout(function () {
+          try { resolve(window.YGOMOCK.handle(method, path, body)); }
+          catch (e) { reject(new ApiError(e.message || 'Mock error', e.mockStatus || 500)); }
+        }, 30);
+      });
+    }
+    var opt = { method: method, credentials: 'same-origin', headers: {} };
+    if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+    return fetch(path, opt).then(function (res) {
+      if (res.status === 401) { location.href = '/login'; throw new ApiError('Please enter the PIN again.', 401); }
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        if (!res.ok) {
+          throw new ApiError(data && typeof data.error === 'string' && data.error ? clean(data.error)
+            : 'YGOMath on the PC had a problem (code ' + res.status + '). Nothing was changed.', res.status, data && typeof data.field === 'string' ? data.field : null);
+        }
+        return data || {};
+      });
+    }, function () {
+      throw new ApiError('Can\'t reach YGOMath on the PC. Check that it is running and that this device is connected.', 0);
+    });
+  }
+  function errText(e) { return e && e.message ? clean(e.message) : 'Something went wrong. Nothing was changed.'; }
+
+  /* ---------- toast, sheet, tooltip ---------- */
+  var toastTimer = null;
+  function toast(text, bad) {
+    var t = $('#toast');
+    t.textContent = clean(text);
+    t.className = 'toast' + (bad ? ' bad' : '');
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, bad ? 5000 : 2200);
+  }
+  function closeSheet() { var w = $('#sheet'); w.hidden = true; clear(w); }
+  function openSheet(title, body, okLabel, onOk) {
+    var w = clear($('#sheet')), err = el('p', { class: 'err', role: 'alert' });
+    var ok = el('button', { class: 'btn primary big', type: 'button', text: okLabel, onclick: function () {
+      err.textContent = '';
+      var out = onOk(function (msg) { err.textContent = clean(msg); });
+      if (out && out.then) { ok.disabled = true; out.then(closeSheet, function (e) { ok.disabled = false; err.textContent = errText(e); }); }
+    } });
+    w.appendChild(el('div', { class: 'sheet', role: 'dialog', 'aria-label': title },
+      el('h3', { text: title }), body, err,
+      el('div', { class: 'row2' }, el('button', { class: 'btn big', type: 'button', text: 'Cancel', onclick: closeSheet }), ok)));
+    w.hidden = false;
+    w.onclick = function (e) { if (e.target === w) closeSheet(); };
+  }
+  function showTip(text, x, y) {
+    var t = $('#tip');
+    t.textContent = clean(text);
+    t.hidden = false;
+    var w = t.offsetWidth, left = Math.max(8, Math.min(window.innerWidth - w - 8, x - w / 2));
+    t.style.left = left + 'px';
+    t.style.top = Math.max(8, y - t.offsetHeight - 12) + 'px';
+  }
+  function hideTip() { $('#tip').hidden = true; }
+
+  /* ---------- form fields ---------- */
+  // One field from a param spec {key,label,help,type,default,min,max,choices}. `raw` is what was typed last time.
+  function makeField(p, raw, ctx) {
+    var id = 'f' + (++S.uid), type = p.type || 'int', T = TYPES[type];
+    var err = el('p', { class: 'err', id: id + 'e', role: 'alert' });
+    var wrap = el('div', { class: 'field', 'data-key': p.key });
+    var f = { key: p.key, node: wrap, spec: p };
+    function fail(msg) { err.textContent = msg; wrap.classList.add('bad'); return { ok: false }; }
+    function good() { err.textContent = ''; wrap.classList.remove('bad'); }
+    var help = p.help ? el('p', { class: 'help', text: p.help }) : null;
+
+    if (type === 'bool') {
+      var cb = el('input', { type: 'checkbox', id: id, checked: raw != null ? !!raw : !!p.default });
+      add(wrap, [el('label', { class: 'check', 'for': id }, cb, el('span', { text: p.label })), help]);
+      f.raw = function () { return cb.checked; };
+      f.read = function () { return { ok: true, value: cb.checked }; };
+      f.set = function (v) { cb.checked = !!v; };
+      return f;
+    }
+
+    if (type === 'choice') {
+      var choices = (p.choices || []).map(function (c) { return typeof c === 'object' && c ? { v: c.value != null ? c.value : c.id, t: c.label || words(c.value) } : { v: c, t: words(c) }; });
+      var cur = raw != null && choices.some(function (c) { return c.v === raw; }) ? raw : p.default;
+      if (cur == null && choices.length) cur = choices[0].v;
+      var seg = el('div', { class: 'seg', role: 'group', 'aria-label': p.label });
+      choices.forEach(function (c) {
+        seg.appendChild(el('button', { type: 'button', text: c.t, 'aria-pressed': String(c.v === cur), onclick: function () {
+          cur = c.v;
+          Array.prototype.forEach.call(seg.children, function (b) { b.setAttribute('aria-pressed', String(b === this)); }, this);
+          seg.dispatchEvent(new Event('change', { bubbles: true }));
+        } }));
+      });
+      add(wrap, [el('span', { class: 'label', text: p.label }), seg, help]);
+      f.raw = function () { return cur; };
+      f.read = function () { return cur == null ? { ok: true, omit: true } : { ok: true, value: cur }; };
+      return f;
+    }
+
+    if (type === 'list' || type === 'multi' || type === 'rarities' || Array.isArray(p.default) || p.key === 'hit_rarities') {
+      var opts = (ctx && ctx.rarities && ctx.rarities.length ? ctx.rarities : (p.choices || [])).slice();
+      var picked = Array.isArray(raw) ? raw : (Array.isArray(p.default) ? p.default : []);
+      picked.forEach(function (x) { if (opts.indexOf(x) < 0) opts.push(x); });
+      var box = el('div', { class: 'chips', role: 'group', 'aria-label': p.label });
+      opts.forEach(function (o) {
+        var c = el('input', { type: 'checkbox', checked: picked.indexOf(o) >= 0, value: o });
+        box.appendChild(el('label', { class: 'chip' }, c, el('span', { text: o })));
+      });
+      if (!opts.length) box.appendChild(el('p', { class: 'help', text: 'No rarities are saved for this set. Type your own hit chance below.' }));
+      add(wrap, [el('span', { class: 'label', text: p.label }), box, help, err]);
+      f.raw = function () { return Array.prototype.filter.call(box.querySelectorAll('input'), function (c) { return c.checked; }).map(function (c) { return c.value; }); };
+      f.read = function () { good(); return { ok: true, value: f.raw() }; };
+      return f;
+    }
+
+    if (!T) T = TYPES.float;
+    var startVal = raw != null ? String(raw) : T.show(p.default);
+    var input = el('input', { id: id, type: 'text', inputmode: T.mode, autocomplete: 'off', value: startVal, 'aria-describedby': id + 'e',
+      placeholder: p.placeholder || (p.default == null && type === 'cents' ? '0.00' : '') });
+    input.addEventListener('focus', function () { try { input.select(); } catch (e) { /* older Safari */ } });
+    input.addEventListener('input', good);
+    add(wrap, [
+      el('label', { 'for': id, text: p.label }),
+      el('div', { class: 'inwrap' }, T.pre ? el('span', { class: 'adorn', text: T.pre }) : null, input, T.post ? el('span', { class: 'adorn', text: T.post }) : null),
+      help, err
+    ]);
+    f.input = input;
+    f.raw = function () { return input.value; };
+    f.set = function (v) { input.value = T.show(v); good(); };
+    f.read = function () {
+      var r = T.parse(input.value);
+      if (r.msg) return fail(r.msg);
+      if (r.empty) {
+        if (p.required || p.default != null) return fail(type === 'cents' ? 'Type an amount, like 4.50' : 'Type a number here.');
+        good();
+        return { ok: true, omit: true };
+      }
+      if (isNum(p.min) && r.value < p.min) return fail('Can\'t be less than ' + T.fmt(p.min) + '.');
+      if (isNum(p.max) && r.value > p.max) return fail('Can\'t be more than ' + T.fmt(p.max) + '.');
+      good();
+      return { ok: true, value: r.value };
+    };
+    return f;
+  }
+
+  var EXTRA_KEYS = { giveaways: 1, giveaway_prize_cents: 1, giveaway_bundled_bps: 1, refund_bps: 1, promo_cents: 1 };
+  function isPriceKey(k) { return /(low|typical|high)_cents$/.test(k); }
+
+  // The whole form for one format. Remembers what was typed per format.
+  function buildForm(format, ctx) {
+    var saved = store('form.' + format.id) || {}, fields = [];
+    var main = el('div', { class: 'fields' }), extra = el('div', { class: 'fields' });
+    var onlyExtras = (format.params || []).every(function (p) { return EXTRA_KEYS[p.key]; });
+    (format.params || []).forEach(function (p) {
+      var spec = isPriceKey(p.key) && p.default == null ? Object.assign({}, p, { placeholder: 'starting guess', help: p.help || 'Leave empty to use the starting guess.' }) : p;
+      var f = makeField(spec, Object.prototype.hasOwnProperty.call(saved, p.key) ? saved[p.key] : null, ctx);
+      fields.push(f);
+      (EXTRA_KEYS[p.key] && !onlyExtras ? extra : main).appendChild(f.node);
+    });
+    var node = el('div', { class: 'form' }, main,
+      extra.children.length ? el('details', { class: 'more' }, el('summary', { text: 'Giveaways, refunds and promotion' }), extra) : null);
+    function remember() {
+      var o = {};
+      fields.forEach(function (f) { o[f.key] = f.raw(); });
+      store('form.' + format.id, o);
+    }
+    node.addEventListener('change', remember);
+    return {
+      node: node, fields: fields, remember: remember,
+      read: function () {
+        var params = {}, ok = true, firstBad = null;
+        fields.forEach(function (f) {
+          var r = f.read();
+          if (!r.ok) { ok = false; firstBad = firstBad || f; }
+          else if (!r.omit) params[f.key] = r.value;
+        });
+        // low <= typical <= high: say it at the field instead of waiting for the server
+        var byKey = {};
+        fields.forEach(function (f) { byKey[f.key] = f; });
+        Object.keys(params).forEach(function (k) {
+          if (!/typical_cents$/.test(k)) return;
+          var lo = k.replace('typical', 'low'), hi = k.replace('typical', 'high');
+          if (isNum(params[lo]) && params[lo] > params[k]) { ok = false; firstBad = firstBad || byKey[lo]; markBad(byKey[lo], 'Lowest can\'t be above the typical price.'); }
+          if (isNum(params[hi]) && params[hi] < params[k]) { ok = false; firstBad = firstBad || byKey[hi]; markBad(byKey[hi], 'Highest can\'t be below the typical price.'); }
+        });
+        if (ok) remember();
+        else if (firstBad) {
+          var d = firstBad.node.closest('details');
+          if (d) d.open = true;
+          if (firstBad.input && node.isConnected) firstBad.input.focus();
+        }
+        return { ok: ok, params: params };
+      }
+    };
+  }
+  function markBad(f, msg) {
+    if (!f) return;
+    f.node.classList.add('bad');
+    var e = $('.err', f.node);
+    if (e) e.textContent = msg;
+  }
+
+  /* ---------- lookups ---------- */
+  function batches() { return (S.state && S.state.batches) || []; }
+  function formats() { return (S.state && S.state.formats) || []; }
+  function sets() { return (S.state && S.state.sets) || []; }
+  function batchById(id) { return batches().filter(function (b) { return String(b.id) === String(id); })[0] || null; }
+  function formatById(id) { return formats().filter(function (f) { return f.id === id; })[0] || null; }
+  function setByCode(code) { return sets().filter(function (s) { return s.code === code; })[0] || null; }
+  function formatName(id) { var f = formatById(id); return f ? f.name : words(id || 'format'); }
+  var rateCache = {};
+  function loadRates(code) {
+    if (!code) return Promise.resolve([]);
+    if (rateCache[code]) return Promise.resolve(rateCache[code]);
+    var s = setByCode(code);
+    if (s && Array.isArray(s.rarities)) { rateCache[code] = s.rarities; return Promise.resolve(s.rarities); }
+    return api('GET', '/api/pullrates/' + encodeURIComponent(code)).then(function (d) {
+      var list = (d && (d.rarities || (d.entry && d.entry.rarities))) || [];
+      rateCache[code] = list;
+      return list;
+    }, function () { return []; });
+  }
+  function same(a, b, tol) { return (a == null && b == null) || (isNum(a) && isNum(b) && Math.abs(a - b) <= tol); }
+  function rarityNames(list) { return list.map(function (r) { return r.rarity; }).filter(Boolean); }
+
+  function batchPicker(current, onPick) {
+    var sel = el('select', { class: 'bigsel', 'aria-label': 'Batch', onchange: function () { onPick(sel.value); } });
+    batches().forEach(function (b) {
+      sel.appendChild(el('option', { value: String(b.id), text: b.name + ' (' + num(b.packs_left) + ' left)' }));
+    });
+    if (current != null) sel.value = String(current);
+    return sel;
+  }
+  function noBatches(what) {
+    return el('div', { class: 'card empty' },
+      el('p', { text: 'Add what you bought first. ' + what }),
+      el('a', { class: 'btn primary', href: '#inventory', text: 'Go to Inventory' }));
+  }
+  function batchLine(b) {
+    return 'Cost per pack ' + money(b.cost_per_pack_cents) + ' · ' + num(b.packs_left) + ' of ' + num(b.packs) + ' packs left';
+  }
+
+  /* ---------- the profit-spread chart ---------- */
+  function histogram(sim) {
+    var bins = (sim && Array.isArray(sim.histogram) ? sim.histogram : []).filter(function (b) {
+      return b && isNum(b.from_cents) && isNum(b.to_cents) && isNum(b.count) && b.to_cents > b.from_cents;
+    });
+    var box = el('div', { class: 'chart' });
+    if (!bins.length) { box.appendChild(el('p', { class: 'muted', text: 'No chart for this result.' })); return box; }
+    var W = 360, H = 176, L = 10, R = 350, TOP = 22, BASE = 132;
+    var lo = bins[0].from_cents, hi = bins[bins.length - 1].to_cents, span = hi - lo;
+    var maxC = Math.max.apply(null, bins.map(function (b) { return b.count; })) || 1;
+    var total = isNum(sim.runs) && sim.runs > 0 ? sim.runs : bins.reduce(function (a, b) { return a + b.count; }, 0) || 1;
+    function X(c) { return L + (c - lo) / span * (R - L); }
+    function bar(x0, x1, h, cls, roundL, roundR) {
+      var w = x1 - x0;
+      if (w < 0.6 || h <= 0) return null;
+      var r = Math.min(4, w / 2, h), y = BASE - h, rl = roundL ? r : 0, rr = roundR ? r : 0;
+      return svg('path', { 'class': cls, d: 'M' + x0 + ',' + BASE + 'V' + (y + rl) + (rl ? 'Q' + x0 + ',' + y + ' ' + (x0 + rl) + ',' + y : '') +
+        'H' + (x1 - rr) + (rr ? 'Q' + x1 + ',' + y + ' ' + x1 + ',' + (y + rr) : '') + 'V' + BASE + 'Z' });
+    }
+    var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+      'aria-label': 'Bar chart of profit across ' + num(total) + ' simulated shows. The table below has the numbers.' });
+    root.appendChild(svg('line', { 'class': 'c-base', x1: L, x2: R, y1: BASE + 0.5, y2: BASE + 0.5 }));
+    var tallest = null;
+    bins.forEach(function (b) {
+      var x0 = X(b.from_cents) + 1, x1 = X(b.to_cents) - 1, h = b.count / maxC * (BASE - TOP);
+      if (b.count > 0 && h < 2) h = 2;
+      var g = svg('g', { tabindex: '0', 'class': 'c-bin' });
+      var label = 'Profit between ' + money(b.from_cents) + ' and ' + money(b.to_cents) + ': ' + num(b.count) + ' of ' + num(total) + ' shows';
+      g.setAttribute('aria-label', label);
+      var parts;
+      if (b.from_cents < 0 && b.to_cents > 0) {
+        var xz = X(0);
+        parts = [bar(x0, Math.max(x0, xz - 0.5), h, 'c-loss', true, false), bar(Math.min(x1, xz + 0.5), x1, h, 'c-gain', false, true)];
+      } else {
+        parts = [bar(x0, x1, h, b.to_cents <= 0 ? 'c-loss' : 'c-gain', true, true)];
+      }
+      parts.forEach(function (p) { if (p) g.appendChild(p); });
+      g.appendChild(svg('rect', { 'class': 'c-hit', x: X(b.from_cents), y: TOP - 14, width: X(b.to_cents) - X(b.from_cents), height: BASE - TOP + 30 }));
+      function show() {
+        var r = g.getBoundingClientRect();
+        showTip(label, r.left + r.width / 2, r.top + (BASE - TOP + 14 - h) / (BASE - TOP + 30) * r.height);
+      }
+      g.addEventListener('pointerenter', show);
+      g.addEventListener('focus', show);
+      g.addEventListener('click', show);
+      g.addEventListener('pointerleave', hideTip);
+      g.addEventListener('blur', hideTip);
+      root.appendChild(g);
+      if (!tallest || b.count > tallest.b.count) tallest = { b: b, x: (x0 + x1) / 2, y: BASE - h };
+    });
+    if (tallest) {
+      var share = tallest.b.count / total;
+      var tx = Math.max(L + 44, Math.min(R - 44, tallest.x));
+      root.appendChild(svg('text', { 'class': 'c-label', x: tx, y: Math.max(11, tallest.y - 6), 'text-anchor': 'middle' }))
+        .textContent = 'most common: ' + chance(share) + ' of shows';
+    }
+    var zeroIn = lo < 0 && hi > 0, xz0 = zeroIn ? X(0) : null;
+    if (zeroIn) {
+      root.appendChild(svg('line', { 'class': 'c-zero', x1: xz0, x2: xz0, y1: TOP - 4, y2: BASE + 6 }));
+      root.appendChild(svg('text', { 'class': 'c-axis c-strong', x: Math.max(L + 12, Math.min(R - 12, xz0)), y: BASE + 20, 'text-anchor': 'middle' })).textContent = '$0';
+    }
+    if (!zeroIn || xz0 - L > 48) root.appendChild(svg('text', { 'class': 'c-axis', x: L, y: BASE + 20, 'text-anchor': 'start' })).textContent = moneyShort(lo);
+    if (!zeroIn || R - xz0 > 48) root.appendChild(svg('text', { 'class': 'c-axis', x: R, y: BASE + 20, 'text-anchor': 'end' })).textContent = moneyShort(hi);
+    root.appendChild(svg('text', { 'class': 'c-axis', x: (L + R) / 2, y: H - 4, 'text-anchor': 'middle' })).textContent = 'profit from one show';
+    box.appendChild(root);
+    var anyLoss = bins.some(function (b) { return b.from_cents < 0 && b.count > 0; }), anyGain = bins.some(function (b) { return b.to_cents > 0 && b.count > 0; });
+    box.appendChild(el('div', { class: 'legend' },
+      el('span', {}, el('i', { class: 'sw loss' }), 'Shows that lose money' + (anyLoss ? '' : ' (none)')),
+      el('span', {}, el('i', { class: 'sw gain' }), 'Shows that make money' + (anyGain ? '' : ' (none)'))));
+    var tbody = el('tbody');
+    bins.forEach(function (b) {
+      tbody.appendChild(el('tr', {}, el('td', { text: money(b.from_cents) + ' to ' + money(b.to_cents) }), el('td', { class: 'n', text: num(b.count) })));
+    });
+    box.appendChild(el('details', { class: 'more' }, el('summary', { text: 'Show the chart as a table' }),
+      el('table', { class: 'tbl' }, el('thead', {}, el('tr', {}, el('th', { text: 'Profit' }), el('th', { class: 'n', text: 'Shows' }))), tbody)));
+    return box;
+  }
+
+  /* ---------- result card ---------- */
+  var STAT_LABELS = {
+    avg_packs_per_run: 'Average packs opened per run', p_first_pack_hit: 'Runs that hit on the first pack',
+    p_run_over_2x_avg: 'Runs that take over twice the average', p_run_over_3x_avg: 'Runs that take over 3 times the average',
+    p95_packs_per_run: 'A long run (1 in 20 are longer), packs', p_out_of_stock: 'Chance you run out before a hit',
+    out_of_stock_cost_cents: 'What running out costs, on average', runs_completed_mean: 'Runs finished per show, on average',
+    multi_hit_packs_mean: 'Packs with 2 or more hits per show', avg_packs_per_chase: 'Packs a typical chase buys',
+    shipments_mean: 'Shipments per show, on average', kept_packs: 'Packs kept', unsold_packs_mean: 'Packs left unsold, on average',
+    expected_packs_to_hit: 'Packs until a hit, on average', per_pack_chance: 'Chance a pack has a hit'
+  };
+  function statValue(k, v) {
+    if (typeof v === 'string') return clean(v);
+    if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+    if (!isNum(v)) return '—';
+    if (/_cents$/.test(k)) return money(v);
+    if (/_bps$/.test(k)) return pct(v);
+    if (/^p_/.test(k) || /chance$/.test(k)) return chance(v);
+    return num(v);
+  }
+  function profitClass(c) { return !isNum(c) ? '' : c < 0 ? 'neg' : 'pos'; }
+  function profitWords(c) { return !isNum(c) ? '—' : c < 0 ? money(c) + ' (a loss)' : money(c); }
+  function tr(label, value, cls) { return el('tr', { class: cls || '' }, el('th', { scope: 'row', text: label }), el('td', { class: 'n', text: value })); }
+
+  // The two big numbers on a result. A giveaways-only plan has no sales, so it shows a cost, not a "loss".
+  function heroes(r) {
+    var ex = r.expected || {}, sim = r.sim || {}, costs = ex.costs || {};
+    if (r.format === 'giveaway_plan' && isNum(costs.total_cents)) {
+      return el('div', { class: 'heroes' },
+        el('div', { class: 'hero' }, el('span', { class: 'k', text: 'Expected cost' }), el('span', { class: 'v', text: money(costs.total_cents) })),
+        el('div', { class: 'hero' }, el('span', { class: 'k', text: 'Sales' }), el('span', { class: 'v small', text: 'None: cost only' })));
+    }
+    return el('div', { class: 'heroes' },
+      el('div', { class: 'hero' }, el('span', { class: 'k', text: 'Expected profit' }),
+        el('span', { class: 'v ' + profitClass(ex.net_profit_cents), text: profitWords(ex.net_profit_cents) })),
+      el('div', { class: 'hero' }, el('span', { class: 'k', text: 'Chance of a loss' }),
+        el('span', { class: 'v', text: chance(sim.p_loss) })));
+  }
+
+  function resultCard(r) {
+    var card = el('div', { class: 'card result' });
+    if (!r || r.allowed === false) {
+      card.appendChild(el('p', { text: (r && r.summary) || 'This format is not allowed on Whatnot, so there is no calculator for it.' }));
+      return card;
+    }
+    var ex = r.expected || {}, sim = r.sim || {}, fees = ex.fees || {}, costs = ex.costs || {}, be = r.break_even || {};
+    var runs = isNum(sim.runs) ? num(sim.runs) : '10,000';
+    if (r.summary) card.appendChild(el('p', { class: 'summary', text: r.summary }));
+    card.appendChild(heroes(r));
+    card.appendChild(el('div', { class: 'range' },
+      el('div', {}, el('span', { class: 'k', text: 'Bad show' }), el('span', { class: 'v ' + profitClass(sim.p10_cents), text: money(sim.p10_cents) }), el('span', { class: 'h', text: '1 in 10 are worse' })),
+      el('div', {}, el('span', { class: 'k', text: 'Typical show' }), el('span', { class: 'v ' + profitClass(sim.p50_cents), text: money(sim.p50_cents) }), el('span', { class: 'h', text: 'half are better' })),
+      el('div', {}, el('span', { class: 'k', text: 'Good show' }), el('span', { class: 'v ' + profitClass(sim.p90_cents), text: money(sim.p90_cents) }), el('span', { class: 'h', text: '1 in 10 are better' }))));
+    card.appendChild(el('h4', { text: 'How profit is spread' }));
+    card.appendChild(histogram(sim));
+
+    var t = el('table', { class: 'tbl money' }), tb = el('tbody');
+    t.appendChild(tb);
+    tb.appendChild(tr('Money in (sales)', money(ex.money_in_cents), 'head'));
+    tb.appendChild(tr('Whatnot fees', money(fees.total_cents), 'head'));
+    tb.appendChild(tr('Commission', money(fees.commission_cents), 'subrow'));
+    tb.appendChild(tr('Payment processing', money(fees.processing_cents), 'subrow'));
+    tb.appendChild(tr('Sales tax on the processing fee', money(fees.fee_tax_cents), 'subrow'));
+    tb.appendChild(tr('Your costs', money(costs.total_cents), 'head'));
+    [['product_cents', 'Product (packs used)'], ['shipping_cents', 'Shipping you pay'], ['supplies_cents', 'Supplies'],
+      ['giveaways_cents', 'Giveaways'], ['promo_cents', 'Promotion'], ['refunds_cents', 'Refunds']].forEach(function (c) {
+      if (c[0] === 'product_cents' || (isNum(costs[c[0]]) && costs[c[0]] !== 0)) tb.appendChild(tr(c[1], money(costs[c[0]]), 'subrow'));
+    });
+    tb.appendChild(tr('Net profit', profitWords(ex.net_profit_cents), 'head total'));
+    tb.appendChild(tr('Profit per pack' + (isNum(ex.packs_used) ? ' (' + num(ex.packs_used) + ' packs used)' : ''), money(ex.profit_per_pack_cents)));
+    tb.appendChild(tr('Margin (profit as a share of sales)', pct(ex.margin_bps)));
+    tb.appendChild(tr('Break-even price' + (be.unit ? ' ' + be.unit : ''), isNum(be.price_cents) ? money(be.price_cents) : 'none found'));
+    card.appendChild(el('h4', { text: 'Where the money goes (average show)' }));
+    card.appendChild(t);
+    if (be.note) card.appendChild(el('p', { class: 'help', text: 'Break-even: ' + be.note }));
+    if (isNum(ex.kept_value_cents) && ex.kept_value_cents !== 0) card.appendChild(el('p', { class: 'help', text: 'Cards you keep are counted at ' + money(ex.kept_value_cents) + '.' }));
+
+    var warns = Array.isArray(r.warnings) ? r.warnings.filter(Boolean) : [];
+    if (warns.length) {
+      var ul = el('ul', { class: 'warns' });
+      warns.forEach(function (w) { ul.appendChild(el('li', {}, el('b', { text: 'Heads up: ' }), String(w))); });
+      card.appendChild(ul);
+    }
+    var stats = r.stats && typeof r.stats === 'object' ? r.stats : {}, keys = Object.keys(stats).filter(function (k) { return stats[k] != null && typeof stats[k] !== 'object'; });
+    if (keys.length) {
+      var st = el('table', { class: 'tbl' }), sb = el('tbody');
+      st.appendChild(sb);
+      keys.forEach(function (k) { sb.appendChild(tr(STAT_LABELS[k] || words(k.replace(/_cents$|_bps$|_mean$/, '').replace(/^p_/, 'chance of ')), statValue(k, stats[k]))); });
+      card.appendChild(el('h4', { text: 'More about this format' }));
+      card.appendChild(st);
+    }
+    card.appendChild(el('p', { class: 'est', text: 'Estimate from ' + runs + ' simulated shows. Real shows vary, and nothing here is a promise.' }));
+    return card;
+  }
+
+  /* ---------- tabs ---------- */
+  function showTab(name) {
+    if (TABS.indexOf(name) < 0) name = 'inventory';
+    S.tab = name;
+    hideTip();
+    TABS.forEach(function (t) {
+      $('#tab-' + t).hidden = t !== name;
+      var a = $('#tabs a[data-tab="' + t + '"]');
+      if (t === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    document.body.setAttribute('data-tab', name);
+    RENDER[name]();
+    liveTimer();
+    window.scrollTo(0, 0);
+  }
+  function go(name) { if (location.hash === '#' + name) showTab(name); else location.hash = '#' + name; }
+  function refreshState() {
+    return api('GET', '/api/state').then(function (st) {
+      S.state = st || {};
+      rateCache = {};
+      ((S.state.defaults || {}).hit_tiers || []).forEach(function (t) { if (t && typeof t.id === 'string' && t.name) CHOICE_WORDS[t.id] = String(t.name); });
+      banner();
+      return st;
+    });
+  }
+  function banner() {
+    var b = clear($('#banner')), st = S.state || {};
+    if (!st.fees_warning) { b.hidden = true; return; }
+    b.hidden = false;
+    add(b, [el('span', { text: typeof st.fees_warning === 'string' ? st.fees_warning
+      : 'Whatnot\'s fees were last checked ' + (isNum(st.fees_age_days) ? num(st.fees_age_days) + ' days ago' : 'a while ago') + '. Check them so the results stay right.' }),
+    el('a', { href: '#settings', text: 'Open Settings' })]);
+  }
+
+  /* ---------- Inventory ---------- */
+  function renderInventory(editId) {
+    var root = clear($('#tab-inventory'));
+    root.appendChild(el('h2', { text: 'Inventory' }));
+    root.appendChild(el('p', { class: 'lead', text: 'What you bought. Each purchase is a batch; the app works out its cost per pack.' }));
+    var formBox = el('div');
+    root.appendChild(formBox);
+    function openForm(b) {
+      clear(formBox).appendChild(batchForm(b, function () { refreshState().then(function () { renderInventory(); }); }, function () { renderInventory(); }));
+      addBtn.hidden = true;
+    }
+    var addBtn = el('button', { class: 'btn primary big', type: 'button', text: 'Add a batch', onclick: function () { openForm(null); } });
+    root.appendChild(addBtn);
+    var list = el('div', { class: 'grid' });
+    root.appendChild(list);
+    if (!batches().length) list.appendChild(el('p', { class: 'muted', text: 'Nothing here yet. Add the boxes or packs you plan to rip.' }));
+    batches().forEach(function (b) {
+      var s = setByCode(b.set_code), del = el('button', { class: 'btn danger', type: 'button', text: 'Remove' }), armed = false;
+      del.onclick = function () {
+        if (!armed) { armed = true; del.textContent = 'Tap again to remove'; setTimeout(function () { armed = false; del.textContent = 'Remove'; }, 4000); return; }
+        del.disabled = true;
+        api('DELETE', '/api/batches/' + b.id).then(function () { toast('Batch removed. Its past sessions stay in History.'); return refreshState(); })
+          .then(function () { renderInventory(); }, function (e) { del.disabled = false; toast(errText(e), true); });
+      };
+      list.appendChild(el('div', { class: 'card' },
+        el('h3', { text: b.name || 'Batch' }),
+        el('p', { class: 'muted', text: [s ? s.name : b.set_code, num(b.quantity) + ' × ' + words(b.kind || 'other').toLowerCase(), b.created ? 'added ' + when(b.created) : ''].filter(Boolean).join(' · ') }),
+        el('div', { class: 'kv' },
+          el('div', {}, el('span', { class: 'k', text: 'Cost per pack' }), el('span', { class: 'v', text: money(b.cost_per_pack_cents) })),
+          el('div', {}, el('span', { class: 'k', text: 'Packs left' }), el('span', { class: 'v', text: num(b.packs_left) + ' of ' + num(b.packs) })),
+          el('div', {}, el('span', { class: 'k', text: 'Total cost' }), el('span', { class: 'v', text: money(b.total_cost_cents) }))),
+        el('div', { class: 'row' },
+          el('button', { class: 'btn primary', type: 'button', text: 'Plan a rip', onclick: function () { S.plan.batchId = b.id; store('plan.batch', b.id); go('plan'); } }),
+          el('button', { class: 'btn', type: 'button', text: 'Edit', onclick: function () { openForm(b); window.scrollTo(0, 0); } }), del)));
+    });
+    if (editId != null && batchById(editId)) openForm(batchById(editId));
+  }
+  function batchForm(b, done, cancel) {
+    var isNew = !b;
+    b = b || {};
+    var setSel = el('select', { id: 'bset' });
+    setSel.appendChild(el('option', { value: '', text: 'Not in the list' }));
+    sets().forEach(function (s) { setSel.appendChild(el('option', { value: s.code, text: s.name + ' (' + s.code + ')' + (s.has_rates ? '' : ', no pull rates') })); });
+    setSel.value = b.set_code || '';
+    var nameIn = el('input', { id: 'bname', type: 'text', maxlength: '80', value: b.name || '', placeholder: 'e.g. Beyond the Brave, 2 boxes', autocomplete: 'off' });
+    var nameErr = el('p', { class: 'err', role: 'alert' });
+    var fKind = makeField({ key: 'kind', label: 'What it is', type: 'choice', choices: ['box', 'case', 'pack', 'tin', 'other'], default: 'box' }, b.kind);
+    var fQty = makeField({ key: 'quantity', label: 'How many', help: 'Boxes, cases, tins or loose packs.', type: 'int', default: 1, min: 1 }, isNum(b.quantity) ? b.quantity : null);
+    var fPpu = makeField({ key: 'packs_per_unit', label: 'Packs in each one', help: 'Filled in from the set for a box. For a case: packs in one whole case. For loose packs: 1.', type: 'int', default: 24, min: 1 }, isNum(b.packs_per_unit) ? b.packs_per_unit : null);
+    var fPrice = makeField({ key: 'price_paid_cents', label: 'Price paid (whole purchase, before tax)', type: 'cents', required: true, min: 0 }, isNum(b.price_paid_cents) ? TYPES.cents.show(b.price_paid_cents) : null);
+    var fTax = makeField({ key: 'tax_paid_cents', label: 'Sales tax paid', type: 'cents', default: 0, min: 0 }, isNum(b.tax_paid_cents) ? TYPES.cents.show(b.tax_paid_cents) : null);
+    var fShip = makeField({ key: 'shipping_in_cents', label: 'Shipping you paid to get it', type: 'cents', default: 0, min: 0 }, isNum(b.shipping_in_cents) ? TYPES.cents.show(b.shipping_in_cents) : null);
+    function fillPacks() {
+      var s = setByCode(setSel.value), kind = fKind.raw();
+      if (kind === 'pack') fPpu.set(1);
+      else if (kind === 'box' && s && isNum(s.packs_per_box)) fPpu.set(s.packs_per_box);
+      if (!nameIn.value && s) nameIn.value = s.name;
+    }
+    setSel.addEventListener('change', fillPacks);
+    fKind.node.addEventListener('change', fillPacks);
+    var err = el('p', { class: 'err', role: 'alert' });
+    var save = el('button', { class: 'btn primary big', type: 'button', text: isNew ? 'Save batch' : 'Save changes', onclick: function () {
+      err.textContent = '';
+      nameErr.textContent = '';
+      var body = { set_code: setSel.value || null, name: nameIn.value.trim() }, ok = true;
+      if (!body.name) { nameErr.textContent = 'Give it a name you\'ll recognise.'; ok = false; }
+      [fKind, fQty, fPpu, fPrice, fTax, fShip].forEach(function (f) {
+        var r = f.read();
+        if (!r.ok) ok = false; else if (!r.omit) body[f.key] = r.value;
+      });
+      if (!ok) return;
+      save.disabled = true;
+      api(isNew ? 'POST' : 'PUT', isNew ? '/api/batches' : '/api/batches/' + b.id, body).then(function () {
+        toast('Batch saved.');
+        done();
+      }, function (e) { save.disabled = false; err.textContent = errText(e); });
+    } });
+    return el('div', { class: 'card form' },
+      el('h3', { text: isNew ? 'Add a batch' : 'Edit batch' }),
+      el('div', { class: 'fields' },
+        el('div', { class: 'field' }, el('label', { 'for': 'bset', text: 'Set' }), setSel, el('p', { class: 'help', text: 'Picks the pull rates and prices.' })),
+        el('div', { class: 'field' }, el('label', { 'for': 'bname', text: 'Name' }), nameIn, nameErr),
+        fKind.node, fQty.node, fPpu.node, fPrice.node, fTax.node, fShip.node),
+      err,
+      el('div', { class: 'row2' }, el('button', { class: 'btn big', type: 'button', text: 'Cancel', onclick: cancel }), save));
+  }
+
+  /* ---------- Plan ---------- */
+  function ruleParts(rule, source) {
+    var text = '', url = typeof source === 'string' ? source : '';
+    if (rule && typeof rule === 'object') { text = rule.quote || rule.text || ''; url = rule.source || rule.url || rule.source_url || ''; }
+    else if (rule) { text = String(rule); }
+    var m = /(https?:\/\/[^\s)"']+)/.exec(text);
+    if (m) { if (!url) url = m[1]; text = text.replace(m[1], '').replace(/\(?\s*(source|see)?:?\s*\)?\s*$/i, '').trim(); }
+    text = text.replace(/^Whatnot's\s+/, '');
+    if (!/^https?:\/\//.test(url)) url = '';
+    return { text: text, url: url };
+  }
+  function renderPlan() {
+    var root = clear($('#tab-plan'));
+    root.appendChild(el('h2', { text: 'Plan a rip' }));
+    if (!batches().length) { root.appendChild(noBatches('Then you can plan a rip with it.')); return; }
+    if (!batchById(S.plan.batchId)) S.plan.batchId = (batchById(store('plan.batch')) || batches()[0]).id;
+    var allowed = formats().filter(function (f) { return f.allowed !== false; });
+    if (!formatById(S.plan.formatId) || formatById(S.plan.formatId).allowed === false) {
+      S.plan.formatId = (formatById(store('plan.format')) && formatById(store('plan.format')).allowed !== false ? store('plan.format') : (allowed[0] || {}).id) || null;
+    }
+    var batch = batchById(S.plan.batchId);
+    var left = el('div', { class: 'col' }), right = el('div', { class: 'col', id: 'plan-out' });
+    root.appendChild(el('div', { class: 'two' }, left, right));
+
+    var info = el('p', { class: 'muted', text: batchLine(batch) });
+    left.appendChild(el('div', { class: 'card' }, el('label', { class: 'label', text: '1. Which batch' }),
+      batchPicker(batch.id, function (id) { S.plan.batchId = +id || id; store('plan.batch', S.plan.batchId); S.plan.result = null; renderPlan(); }), info));
+
+    var fcard = el('div', { class: 'card' }, el('span', { class: 'label', text: '2. Which format' }));
+    var flist = el('div', { class: 'formats', role: 'radiogroup', 'aria-label': 'Format' });
+    allowed.forEach(function (f) {
+      flist.appendChild(el('button', { type: 'button', class: 'fmt', role: 'radio', 'aria-checked': String(f.id === S.plan.formatId), onclick: function () {
+        S.plan.formatId = f.id; store('plan.format', f.id); S.plan.result = null; renderPlan();
+      } }, el('b', { text: f.name }), f.summary ? el('span', { text: f.summary }) : null));
+    });
+    fcard.appendChild(flist);
+    var banned = formats().filter(function (f) { return f.allowed === false; });
+    if (banned.length) {
+      var bl = el('div', { class: 'banned' }, el('span', { class: 'label', text: 'Not allowed on Whatnot (no calculator)' }));
+      banned.forEach(function (f) {
+        var r = ruleParts(f.rule, f.rule_source);
+        bl.appendChild(el('div', { class: 'fmt off', 'aria-disabled': 'true' }, el('b', { text: f.name }),
+          f.summary ? el('span', { text: f.summary }) : null,
+          el('span', { class: 'rule' }, 'Whatnot\'s ' + (r.text || 'rules do not allow it.') + ' ',
+            r.url ? el('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer', text: 'Read the rule' }) : null)));
+      });
+      fcard.appendChild(bl);
+    }
+    left.appendChild(fcard);
+
+    var format = formatById(S.plan.formatId);
+    if (!format) { left.appendChild(el('p', { class: 'muted', text: 'No formats are available.' })); return; }
+    var formCard = el('div', { class: 'card' }, el('span', { class: 'label', text: '3. Your numbers for ' + format.name }), el('p', { class: 'muted', text: 'Loading…' }));
+    left.appendChild(formCard);
+    var want = S.plan.batchId + '|' + format.id;
+    loadRates(batch.set_code).then(function (rates) {
+      if (S.tab !== 'plan' || want !== S.plan.batchId + '|' + S.plan.formatId) return;
+      clear(formCard).appendChild(el('span', { class: 'label', text: '3. Your numbers for ' + format.name }));
+      var form = buildForm(format, { rarities: rarityNames(rates) });
+      S.plan.form = form;
+      var hint = el('div');
+      formCard.appendChild(hint);
+      formCard.appendChild(form.node);
+      suggestPrices(batch, form, hint);
+      var err = el('p', { class: 'err', role: 'alert' });
+      var goBtn = el('button', { class: 'btn primary big', type: 'button', text: 'Work it out', onclick: function () {
+        err.textContent = '';
+        var r = form.read();
+        if (!r.ok) { err.textContent = 'Fix the marked fields above first.'; return; }
+        goBtn.disabled = true;
+        goBtn.textContent = 'Working it out…';
+        api('POST', '/api/plan', { batch_id: batch.id, format: format.id, params: r.params }).then(function (res) {
+          S.plan.result = { res: res, params: r.params, key: want };
+          drawPlanResult(right, batch, format);
+          if (window.innerWidth < 1000) right.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, function (e) {
+          err.textContent = errText(e);
+          var bad = e && e.field ? form.fields.filter(function (f) { return f.key === e.field; })[0] : null;
+          if (bad) { markBad(bad, errText(e)); var dd = bad.node.closest('details'); if (dd) dd.open = true; bad.node.scrollIntoView({ block: 'center' }); }
+        }).then(function () { goBtn.disabled = false; goBtn.textContent = 'Work it out'; });
+      } });
+      formCard.appendChild(err);
+      formCard.appendChild(goBtn);
+    });
+    drawPlanResult(right, batch, format);
+  }
+  function drawPlanResult(right, batch, format) {
+    clear(right);
+    var pr = S.plan.result;
+    if (!pr || pr.key !== batch.id + '|' + format.id) {
+      right.appendChild(el('div', { class: 'card empty' }, el('p', { class: 'muted', text: 'Fill in your numbers and press "Work it out". The result shows expected profit, the range, and the chance of a loss.' })));
+      return;
+    }
+    right.appendChild(resultCard(pr.res));
+    var err = el('p', { class: 'err', role: 'alert' });
+    var start = el('button', { class: 'btn go big', type: 'button', text: 'Start a live session with this plan', onclick: function () {
+      start.disabled = true;
+      api('POST', '/api/sessions', { batch_id: batch.id, format: format.id, params: pr.params }).then(function (d) {
+        var s = normSession(d);
+        S.live.id = s.id; S.live.data = null; S.live.sig = '';
+        store('live.id', s.id);
+        toast('Session started.');
+        go('live');
+      }, function (e) { start.disabled = false; err.textContent = errText(e); });
+    } });
+    right.appendChild(el('div', { class: 'card' },
+      el('p', { class: 'help', text: 'Going live with this? A session saves this estimate and today\'s fee rates, then tracks your real sales against it.' }), err, start));
+  }
+  function suggestPrices(batch, form, hint) {
+    var byKey = {};
+    form.fields.forEach(function (f) { byKey[f.key] = f; });
+    if (!batch.set_code || !byKey.price_typical_cents) return;
+    api('GET', '/api/tuning?set_code=' + encodeURIComponent(batch.set_code)).then(function (t) {
+      if (!t || !isNum(t.typical_cents) || !hint.isConnected) return;
+      var src = isNum(t.n) && t.n >= 5 ? 'From your last ' + num(t.n) + ' real sales of this set'
+        : (t.note || 'A starting guess, not Yu-Gi-Oh data. Your own History replaces it after 5 sales');
+      hint.appendChild(el('div', { class: 'suggest' },
+        el('p', { text: 'Suggested price per pack: low ' + money(t.low_cents) + ', typical ' + money(t.typical_cents) + ', high ' + money(t.high_cents) + '.' }),
+        el('p', { class: 'help', text: src.replace(/\.$/, '') + '.' }),
+        el('button', { class: 'btn', type: 'button', text: 'Use these prices', onclick: function () {
+          if (byKey.price_low_cents && isNum(t.low_cents)) byKey.price_low_cents.set(t.low_cents);
+          byKey.price_typical_cents.set(t.typical_cents);
+          if (byKey.price_high_cents && isNum(t.high_cents)) byKey.price_high_cents.set(t.high_cents);
+          form.remember();
+        } })));
+    }, function () { /* no suggestion: the fields still work */ });
+  }
+
+  /* ---------- Compare ---------- */
+  var compareState = { batchId: null, out: null };
+  function renderCompare() {
+    var root = clear($('#tab-compare'));
+    root.appendChild(el('h2', { text: 'Compare formats' }));
+    if (!batches().length) { root.appendChild(noBatches('Then you can compare formats for it.')); return; }
+    if (!batchById(compareState.batchId)) compareState.batchId = (batchById(S.plan.batchId) || batches()[0]).id;
+    var batch = batchById(compareState.batchId);
+    root.appendChild(el('p', { class: 'lead', text: 'The same batch in every format, side by side. Each format uses the numbers you last typed for it on the Plan tab.' }));
+    var card = el('div', { class: 'card' }, el('label', { class: 'label', text: 'Batch' }),
+      batchPicker(batch.id, function (id) { compareState.batchId = +id || id; compareState.out = null; renderCompare(); }),
+      el('p', { class: 'muted', text: batchLine(batch) }));
+    root.appendChild(card);
+    var out = el('div');
+    var listBox = el('div', { class: 'checks' });
+    card.appendChild(listBox);
+    var err = el('p', { class: 'err', role: 'alert' });
+    var btn = el('button', { class: 'btn primary big', type: 'button', text: 'Compare' });
+    card.appendChild(err);
+    card.appendChild(btn);
+    root.appendChild(out);
+
+    loadRates(batch.set_code).then(function (rates) {
+      if (S.tab !== 'compare') return;
+      var ready = [];
+      formats().filter(function (f) { return f.allowed !== false; }).forEach(function (f) {
+        var has = !!store('form.' + f.id), read = buildForm(f, { rarities: rarityNames(rates) }).read();
+        var cb = el('input', { type: 'checkbox', checked: read.ok, disabled: !read.ok });
+        if (read.ok) ready.push({ f: f, cb: cb, params: read.params });
+        listBox.appendChild(el('div', { class: 'checkrow' },
+          el('label', { class: 'check' }, cb, el('span', { text: f.name })),
+          read.ok ? el('span', { class: 'muted', text: has ? 'uses your numbers from Plan' : 'uses the usual settings and the starting-guess prices' })
+            : el('button', { class: 'btn small', type: 'button', text: 'Fix its numbers on Plan', onclick: function () {
+              S.plan.batchId = batch.id; S.plan.formatId = f.id; store('plan.format', f.id); S.plan.result = null; go('plan');
+            } })));
+      });
+      btn.onclick = function () {
+        err.textContent = '';
+        var pbf = {}, n = 0;
+        ready.forEach(function (r) { if (r.cb.checked) { pbf[r.f.id] = r.params; n++; } });
+        if (n < 2) { err.textContent = 'Tick at least two formats.'; return; }
+        btn.disabled = true;
+        btn.textContent = 'Comparing…';
+        api('POST', '/api/compare', { batch_id: batch.id, params_by_format: pbf }).then(function (d) {
+          compareState.out = d;
+          drawCompare(out, batch);
+        }, function (e) { err.textContent = errText(e); }).then(function () { btn.disabled = false; btn.textContent = 'Compare'; });
+      };
+    });
+    if (compareState.out) drawCompare(out, batch);
+  }
+  function drawCompare(out, batch) {
+    clear(out);
+    var d = compareState.out || {}, results = Array.isArray(d.results) ? d.results : [];
+    if (!results.length) { out.appendChild(el('p', { class: 'muted', text: 'Nothing to compare yet.' })); return; }
+    var grid = el('div', { class: 'grid' });
+    results.forEach(function (r) {
+      if (!r) return;
+      if (!r.expected || r.error) {
+        grid.appendChild(el('div', { class: 'card cmp' }, el('h3', { text: formatName(r.format) }),
+          el('p', { class: 'err', text: r.error || 'No result for this format.' }),
+          el('button', { class: 'btn', type: 'button', text: 'Fix its numbers on Plan', onclick: function () {
+            S.plan.batchId = batch.id; S.plan.formatId = r.format; store('plan.format', r.format); S.plan.result = null; go('plan');
+          } })));
+        return;
+      }
+      var ex = r.expected || {}, sim = r.sim || {}, be = r.break_even || {}, fees = ex.fees || {};
+      var tags = el('div', { class: 'tags' });
+      if (r.format === d.best_expected) tags.appendChild(el('span', { class: 'tag best', text: '★ Best expected profit' }));
+      if (r.format === d.lowest_risk) tags.appendChild(el('span', { class: 'tag safe', text: '◆ Lowest risk' }));
+      grid.appendChild(el('div', { class: 'card cmp' },
+        el('h3', { text: formatName(r.format) }), tags,
+        heroes(r),
+        el('table', { class: 'tbl' }, el('tbody', {},
+          tr('Range (bad show to good show)', money(sim.p10_cents) + ' to ' + money(sim.p90_cents)),
+          tr('Typical show', money(sim.p50_cents)),
+          tr('Break-even' + (be.unit ? ' ' + be.unit : ''), isNum(be.price_cents) ? money(be.price_cents) : 'none found'),
+          tr('Whatnot fees', money(fees.total_cents) + ' of ' + money(ex.money_in_cents)),
+          tr('Profit per pack', money(ex.profit_per_pack_cents)))),
+        (Array.isArray(r.warnings) && r.warnings.length) ? el('p', { class: 'help', text: 'Heads up: ' + r.warnings[0] }) : null,
+        el('button', { class: 'btn', type: 'button', text: 'Open on Plan', onclick: function () {
+          S.plan.batchId = batch.id; S.plan.formatId = r.format; store('plan.format', r.format);
+          S.plan.result = { res: r, params: r.params || {}, key: batch.id + '|' + r.format };
+          go('plan');
+        } })));
+    });
+    out.appendChild(grid);
+    var withSim = results.filter(function (r) { return r && r.sim && isNum(r.sim.runs); })[0];
+    var runs = withSim ? num(withSim.sim.runs) : '10,000';
+    out.appendChild(el('p', { class: 'est', text: 'Estimates from ' + runs + ' simulated shows each. "Lowest risk" is the smallest chance of a loss. Real shows vary.' }));
+  }
+
+  /* ---------- sessions: read whatever shape the server sends ---------- */
+  function normEvent(row) {
+    var ev = row && (row.event || row.json || row.data) || row || {};
+    if (typeof ev === 'string') { try { ev = JSON.parse(ev); } catch (e) { ev = {}; } }
+    var o = {}, k;
+    for (k in ev) if (Object.prototype.hasOwnProperty.call(ev, k)) o[k] = ev[k];
+    o.seq = row.seq != null ? row.seq : ev.seq;
+    o.at = row.at || ev.at || '';
+    return o;
+  }
+  function normSession(d) {
+    d = d || {};
+    var s = d.session || d, b = batchById(s.batch_id);
+    var pred = s.prediction || d.prediction || null;
+    if (typeof pred === 'string') { try { pred = JSON.parse(pred); } catch (e) { pred = null; } }
+    var params = s.params;
+    if (typeof params === 'string') { try { params = JSON.parse(params); } catch (e2) { params = {}; } }
+    var sum = d.summary || d.live_summary || s.summary || s.live_summary || {};
+    var predicted = isNum(s.predicted_profit_cents) ? s.predicted_profit_cents
+      : pred && pred.expected && isNum(pred.expected.net_profit_cents) ? pred.expected.net_profit_cents : null;
+    return {
+      id: s.id, batch_id: s.batch_id, batch: b, batch_name: s.batch_name || (b ? b.name : 'Batch ' + clean(s.batch_id)),
+      format: s.format, params: params || {}, prediction: pred,
+      started: s.started || s.started_at || '', ended: s.ended || s.ended_at || null,
+      summary: sum, predicted: predicted,
+      real: isNum(s.real_profit_cents) ? s.real_profit_cents : isNum(sum.net_profit_cents) ? sum.net_profit_cents : null,
+      events: (d.events || s.events || []).map(normEvent)
+    };
+  }
+  function listSessions() {
+    return api('GET', '/api/sessions').then(function (d) { return (Array.isArray(d) ? d : (d.sessions || [])).map(normSession); });
+  }
+  function describe(e) {
+    switch (e.type) {
+      case 'sale': return (isNum(e.packs) && e.packs > 1 ? num(e.packs) + ' packs sold ' : 'Sold ') + money(e.price_cents) + (e.new_buyer ? ' · new buyer' : ' · same buyer');
+      case 'run': return 'Run sold ' + money(e.price_cents) + ' · ' + num(e.packs_opened) + ' packs opened' + (e.new_buyer ? ' · new buyer' : '');
+      case 'hit': return 'Hit: ' + (e.rarity || 'a hit');
+      case 'giveaway': return 'Giveaway, prize ' + money(e.prize_cents) + (e.shipped_alone ? ', ships alone' : ', ships with an order');
+      case 'refund': return 'Refund ' + money(e.price_cents) + (e.new_buyer ? ' · new buyer' : '');
+      case 'kept': return 'Kept ' + num(e.packs) + ' packs';
+      case 'promo': return 'Promotion ' + money(e.cents);
+      default: return words(e.type || 'entry');
+    }
+  }
+
+  /* ---------- Live ---------- */
+  function renderLive() {
+    var root = $('#tab-live');
+    if (S.live.id == null) S.live.id = store('live.id');
+    if (S.live.id == null) { livePicker(root); return; }
+    if (S.live.ui && S.live.ui.id === S.live.id && root.contains(S.live.ui.root)) { livePoll(true); return; }
+    clear(root).appendChild(el('p', { class: 'muted pad', text: 'Opening the session…' }));
+    api('GET', '/api/sessions/' + S.live.id).then(function (d) {
+      var s = normSession(d);
+      if (s.ended) { S.live.id = null; store('live.id', null); livePicker(root); return; }
+      buildLive(root, s);
+      applyLive(s, true);
+    }, function (e) {
+      if (e.status === 404 || e.status === 400) { S.live.id = null; store('live.id', null); livePicker(root); return; }
+      clear(root).appendChild(el('div', { class: 'card empty' }, el('p', { class: 'err', text: errText(e) }),
+        el('button', { class: 'btn primary big', type: 'button', text: 'Try again', onclick: renderLive })));
+    });
+  }
+  function livePicker(root) {
+    S.live.ui = null;
+    clear(root).appendChild(el('h2', { text: 'Live' }));
+    var box = el('div');
+    root.appendChild(box);
+    box.appendChild(el('p', { class: 'muted', text: 'Looking for open sessions…' }));
+    listSessions().then(function (all) {
+      clear(box);
+      var open = all.filter(function (s) { return !s.ended; });
+      if (open.length) {
+        box.appendChild(el('p', { class: 'lead', text: 'Pick the session you are streaming.' }));
+        open.forEach(function (s) {
+          box.appendChild(el('button', { class: 'btn big pick', type: 'button', onclick: function () { S.live.id = s.id; store('live.id', s.id); renderLive(); } },
+            el('b', { text: s.batch_name }), el('span', { text: formatName(s.format) + (s.started ? ' · started ' + when(s.started, true) : '') })));
+        });
+      }
+      box.appendChild(el('div', { class: 'card empty' },
+        el('p', { text: open.length ? 'Or start a new one: plan the rip, then press "Start a live session with this plan".'
+          : 'No session is open. Plan the rip first, then press "Start a live session with this plan".' }),
+        el('a', { class: 'btn primary big', href: '#plan', text: 'Go to Plan' })));
+    }, function (e) {
+      clear(box).appendChild(el('p', { class: 'err', text: errText(e) }));
+      box.appendChild(el('button', { class: 'btn primary big', type: 'button', text: 'Try again', onclick: function () { livePicker(root); } }));
+    });
+  }
+  function buildLive(root, s) {
+    var isRun = s.format === 'rtyh_one_price';
+    var unit = isRun ? 'Run' : s.format === 'pack_break' ? 'Slot' : s.format === 'type_break' ? 'Spot' : 'Pack';
+    var ui = { id: s.id, isRun: isRun, unit: unit, rows: {} };
+    S.live.ui = ui;
+
+    ui.profit = el('div', { class: 'big-num', text: '—' });
+    ui.vs = el('div', { class: 'vs', text: '' });
+    ui.conn = el('span', { class: 'conn', text: '' });
+    var head = el('div', { class: 'live-head' },
+      el('div', { class: 'live-title' }, el('b', { text: s.batch_name }), el('span', { text: formatName(s.format) })),
+      el('button', { class: 'btn small', type: 'button', text: 'Switch', onclick: function () { S.live.id = null; store('live.id', null); livePicker(root); } }));
+    var hero = el('div', { class: 'card live-hero' }, ui.profitLabel = el('span', { class: 'k', text: 'Profit so far' }), ui.profit, ui.vs);
+
+    // the sale row
+    var lastPrice = store('live.price');
+    ui.price = el('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', id: 'lprice', value: lastPrice || '', placeholder: '0.00', 'aria-label': unit + ' price' });
+    ui.price.addEventListener('focus', function () { try { ui.price.select(); } catch (e) { /* older Safari */ } });
+    ui.priceErr = el('p', { class: 'err', role: 'alert' });
+    ui.newBuyer = true;
+    var buyerBtn = el('button', { class: 'btn toggle', type: 'button', 'aria-pressed': 'true', onclick: function () {
+      ui.newBuyer = !ui.newBuyer;
+      buyerBtn.setAttribute('aria-pressed', String(ui.newBuyer));
+      buyerBtn.textContent = ui.newBuyer ? 'New buyer' : 'Same buyer';
+    }, text: 'New buyer' });
+    ui.packsOpened = isRun ? el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', id: 'lopened', value: '', placeholder: '0', 'aria-label': 'Packs opened in this run' }) : null;
+    ui.sold = el('button', { class: 'btn go huge', type: 'button', text: unit + ' sold', onclick: function () {
+      ui.priceErr.textContent = '';
+      var p = parseMoney(ui.price.value);
+      if (p.empty) { ui.priceErr.textContent = 'Type the price first, like 5.00'; ui.price.focus(); return; }
+      if (p.msg) { ui.priceErr.textContent = p.msg; return; }
+      if (p.value < 1) { ui.priceErr.textContent = 'The price must be at least $0.01.'; return; }
+      var ev;
+      if (isRun) {
+        var n = parseWhole(ui.packsOpened.value);
+        if (n.empty || n.msg || n.value < 1) { ui.priceErr.textContent = 'Type how many packs you opened in this run.'; ui.packsOpened.focus(); return; }
+        ev = { type: 'run', price_cents: p.value, new_buyer: ui.newBuyer, packs_opened: n.value };
+      } else {
+        ev = { type: 'sale', price_cents: p.value, new_buyer: ui.newBuyer, packs: 1 };
+      }
+      store('live.price', ui.price.value);
+      postEvent(ev, function () { if (isRun) ui.packsOpened.value = ''; });
+    } });
+    var saleCard = el('div', { class: 'card live-sale' },
+      el('div', { class: 'sale-row' + (isRun ? ' run' : '') },
+        el('div', { class: 'inwrap price' }, el('span', { class: 'adorn', text: '$' }), ui.price),
+        isRun ? el('div', { class: 'inwrap opened' }, ui.packsOpened, el('span', { class: 'adorn', text: 'packs' })) : null,
+        buyerBtn),
+      ui.priceErr, ui.sold,
+      el('p', { class: 'help', text: 'The price stays for the next ' + unit.toLowerCase() + '. "Same buyer" means it ships with their earlier order.' }));
+
+    // hits
+    var rar = Array.isArray(s.params.hit_rarities) ? s.params.hit_rarities.filter(function (x) { return typeof x === 'string' && x; }) : [];
+    if (!rar.length) {
+      var tier = ((S.state.defaults || {}).hit_tiers || []).filter(function (t) { return t && t.id === s.params.hit_tier; })[0];
+      var setInfo = setByCode((s.batch || {}).set_code), have = setInfo && Array.isArray(setInfo.rarities) ? rarityNames(setInfo.rarities) : [];
+      if (tier && Array.isArray(tier.rarities)) rar = have.filter(function (x) { return tier.rarities.indexOf(x) >= 0; });
+      if (!rar.length) rar = have.filter(function (x) { return !/^(common|rare|super rare)$/i.test(x); });
+      rar = rar.slice(0, 5);
+    }
+    if (!rar.length) rar = ['Ultra Rare', 'Secret Rare', 'Starlight Rare'];
+    var hitRow = el('div', { class: 'hit-row' });
+    rar.concat(['Other hit']).forEach(function (r) {
+      hitRow.appendChild(el('button', { class: 'btn hit', type: 'button', text: r, onclick: function () { postEvent({ type: 'hit', rarity: r }); } }));
+    });
+    var hitCard = el('div', { class: 'card' }, el('span', { class: 'label', text: 'Hit! Tap the rarity' }), hitRow);
+
+    // giveaway, refund, undo
+    ui.undo = el('button', { class: 'btn undo', type: 'button', text: 'Undo', disabled: true, onclick: undoLast });
+    var actions = el('div', { class: 'card' }, el('div', { class: 'row3' },
+      el('button', { class: 'btn give', type: 'button', text: 'Giveaway', onclick: function () { giveawaySheet(s); } }),
+      el('button', { class: 'btn refund', type: 'button', text: 'Refund', onclick: refundSheet }),
+      ui.undo),
+      ui.undoWhat = el('p', { class: 'help', text: '' }));
+
+    ui.stats = {};
+    var statBox = el('div', { class: 'kv live-stats' });
+    [['packs_used', 'Packs used'], ['hits', 'Hits'], ['orders', 'Orders'], ['shipments', 'Shipments'],
+      ['money_in_cents', 'Money in'], ['fees_cents', 'Fees'], ['costs_cents', 'Costs'], ['avg_sale_cents', 'Average sale']].forEach(function (k) {
+      ui.stats[k[0]] = el('span', { class: 'v', text: '—' });
+      statBox.appendChild(el('div', {}, el('span', { class: 'k', text: k[1] }), ui.stats[k[0]]));
+    });
+    ui.list = el('ol', { class: 'events' });
+    ui.none = el('p', { class: 'muted', text: 'Nothing logged yet.' });
+
+    var endBtn = el('button', { class: 'btn danger', type: 'button', text: 'End session' }), armed = false;
+    endBtn.onclick = function () {
+      if (!armed) { armed = true; endBtn.textContent = 'Tap again to end the session'; setTimeout(function () { armed = false; endBtn.textContent = 'End session'; }, 4000); return; }
+      endBtn.disabled = true;
+      api('POST', '/api/sessions/' + s.id + '/end', {}).then(function () {
+        S.live.id = null; store('live.id', null); S.live.ui = null;
+        toast('Session ended. It is saved in History.');
+        refreshState().then(function () { go('history'); }, function () { go('history'); });
+      }, function (e) { endBtn.disabled = false; toast(errText(e), true); });
+    };
+
+    ui.root = el('div', { class: 'live' }, head, hero, saleCard, hitCard, actions,
+      el('div', { class: 'card' }, statBox, el('p', { class: 'est', text: 'The estimate is from simulated shows, so expect to run above or below it.' }), ui.conn),
+      el('div', { class: 'card' }, el('span', { class: 'label', text: 'Latest first' }), ui.none, ui.list),
+      el('div', { class: 'pad' }, endBtn));
+    clear(root).appendChild(ui.root);
+  }
+  function applyLive(s, force) {
+    var ui = S.live.ui;
+    if (!ui || ui.id !== s.id) return;
+    if (s.ended) { S.live.id = null; store('live.id', null); toast('This session was ended on another device.'); livePicker($('#tab-live')); return; }
+    var sum = s.summary || {}, sig = JSON.stringify([sum, s.events.map(function (e) { return e.seq; })]);
+    setConn(true);
+    if (!force && sig === S.live.sig) return;
+    S.live.sig = sig;
+    S.live.data = s;
+    ui.profit.textContent = money(sum.net_profit_cents);
+    ui.profitLabel.textContent = isNum(sum.net_profit_cents) && sum.net_profit_cents < 0 ? 'Loss so far' : 'Profit so far';
+    ui.profit.className = 'big-num ' + profitClass(sum.net_profit_cents);
+    var diff = sum.difference_cents, est = sum.predicted_profit_so_far_cents;
+    ui.vs.textContent = !isNum(est) ? 'No estimate saved for this session.'
+      : 'Estimate by now ' + money(est) + (isNum(diff) ? (diff === 0 ? ' · right on it' : diff > 0 ? ' · ▲ ' + money(diff) + ' ahead' : ' · ▼ ' + money(-diff) + ' behind') : '');
+    ui.vs.className = 'vs ' + (isNum(diff) && diff < 0 ? 'neg' : isNum(diff) && diff > 0 ? 'pos' : '');
+    Object.keys(ui.stats).forEach(function (k) { ui.stats[k].textContent = /_cents$/.test(k) ? money(sum[k]) : num(sum[k]); });
+    // the list: add new rows, drop undone ones, never rebuild what is already there
+    var seen = {};
+    s.events.forEach(function (e) {
+      var key = String(e.seq);
+      seen[key] = true;
+      if (!ui.rows[key]) {
+        ui.rows[key] = el('li', { class: 'ev ' + clean(e.type) }, el('span', { class: 't', text: clock(e.at) }), el('span', { text: describe(e) }));
+        ui.list.insertBefore(ui.rows[key], ui.list.firstChild);
+      }
+    });
+    Object.keys(ui.rows).forEach(function (key) { if (!seen[key]) { ui.list.removeChild(ui.rows[key]); delete ui.rows[key]; } });
+    var last = s.events.length ? s.events[s.events.length - 1] : null;
+    ui.none.hidden = !!last;
+    ui.undo.disabled = !last;
+    ui.undoWhat.textContent = last ? 'Undo removes the last entry: ' + describe(last) + '.' : '';
+  }
+  function setConn(ok) {
+    var ui = S.live.ui;
+    if (!ui) return;
+    ui.conn.textContent = ok ? '● Saved on the PC' : '● No connection. Trying again…';
+    ui.conn.className = 'conn ' + (ok ? 'ok' : 'off');
+  }
+  function busy(on) {
+    S.live.posting = on;
+    var ui = S.live.ui;
+    if (ui) ui.root.classList.toggle('busy', on);
+  }
+  function postEvent(ev, after) {
+    var ui = S.live.ui;
+    if (!ui || S.live.posting) return Promise.resolve();
+    busy(true);
+    S.live.gen++;
+    return api('POST', '/api/sessions/' + ui.id + '/events', { event: ev }).then(function (d) {
+      toast('Saved: ' + describe(ev));
+      if (navigator.vibrate) { try { navigator.vibrate(30); } catch (e) { /* not supported */ } }
+      if (after) after();
+      return reloadLive(d);
+    }).then(function () { busy(false); }, function (e) { busy(false); toast('Not saved. ' + errText(e), true); throw e; });
+  }
+  // After a change the server may answer with the whole session or just "ok": use it or fetch.
+  function reloadLive(d) {
+    var ui = S.live.ui;
+    if (!ui) return Promise.resolve();
+    if (d && (d.events || (d.session && d.session.events)) && (d.summary || d.live_summary)) { applyLive(normSession(d), true); return Promise.resolve(); }
+    return api('GET', '/api/sessions/' + ui.id).then(function (x) { applyLive(normSession(x), true); });
+  }
+  function undoLast() {
+    var ui = S.live.ui, s = S.live.data;
+    if (!ui || !s || !s.events.length || S.live.posting) return;
+    var last = s.events[s.events.length - 1];
+    busy(true);
+    S.live.gen++;
+    api('DELETE', '/api/sessions/' + ui.id + '/events/' + last.seq).then(function (d) {
+      toast('Removed: ' + describe(last));
+      return reloadLive(d);
+    }).then(function () { busy(false); }, function (e) { busy(false); toast('Not removed. ' + errText(e), true); });
+  }
+  function giveawaySheet(s) {
+    var b = s.batch || batchById(s.batch_id) || {};
+    var prize = makeField({ key: 'prize', label: 'What the prize cost you', help: 'Starts at your cost per pack.', type: 'cents', required: true, min: 0 },
+      isNum(b.cost_per_pack_cents) ? TYPES.cents.show(b.cost_per_pack_cents) : null);
+    var alone = makeField({ key: 'alone', label: 'How it ships', type: 'choice', choices: [{ value: true, label: 'Alone (you pay a label)' }, { value: false, label: 'With their order' }], default: true }, null);
+    openSheet('Giveaway', el('div', { class: 'fields one' }, prize.node, alone.node), 'Save giveaway', function () {
+      var p = prize.read();
+      if (!p.ok) return null;
+      return postEvent({ type: 'giveaway', prize_cents: p.value, shipped_alone: alone.raw() === true });
+    });
+  }
+  function refundSheet() {
+    var ui = S.live.ui;
+    var amt = makeField({ key: 'amt', label: 'Amount you gave back', type: 'cents', required: true, min: 1 }, ui && ui.price.value ? ui.price.value : null);
+    var first = makeField({ key: 'new_buyer', label: 'New buyer (first purchase)', help: 'Tick it if this was the buyer\'s first purchase of the show: their shipping goes back to them too.', type: 'bool', default: false }, null);
+    openSheet('Refund', el('div', { class: 'fields one' }, amt.node, first.node), 'Save refund', function () {
+      var p = amt.read();
+      if (!p.ok) return null;
+      return postEvent({ type: 'refund', price_cents: p.value, new_buyer: first.raw() === true });
+    });
+  }
+  function livePoll(force) {
+    var ui = S.live.ui;
+    if (S.tab !== 'live' || !ui || S.live.posting || document.hidden) return;
+    var gen = S.live.gen;
+    api('GET', '/api/sessions/' + ui.id).then(function (d) {
+      if (gen !== S.live.gen || S.live.posting || S.live.ui !== ui) return; // something changed while we asked: the newer answer wins
+      applyLive(normSession(d), !!force);
+    }, function () { setConn(false); });
+  }
+  function liveTimer() {
+    clearInterval(S.live.timer);
+    S.live.timer = null;
+    if (S.tab === 'live') S.live.timer = setInterval(livePoll, 3000);
+  }
+
+  /* ---------- History ---------- */
+  function renderHistory() {
+    var root = clear($('#tab-history'));
+    root.appendChild(el('h2', { text: 'History' }));
+    root.appendChild(el('p', { class: 'lead', text: 'Every session: what the estimate said and what really happened.' }));
+    var box = el('div', {}, el('p', { class: 'muted', text: 'Loading…' }));
+    var detail = el('div');
+    root.appendChild(box);
+    root.appendChild(detail);
+    listSessions().then(function (all) {
+      clear(box);
+      if (!all.length) { box.appendChild(el('div', { class: 'card empty' }, el('p', { class: 'muted', text: 'No sessions yet. Start one from the Plan tab when you go live.' }))); return; }
+      all.sort(function (a, b) { return String(b.started).localeCompare(String(a.started)); });
+      var grid = el('div', { class: 'grid' });
+      all.forEach(function (s) {
+        var sum = s.summary || {};
+        grid.appendChild(el('div', { class: 'card' },
+          el('h3', { text: s.batch_name }),
+          el('p', { class: 'muted', text: formatName(s.format) + ' · ' + (when(s.started, true) || 'no date') + (s.ended ? '' : ' · still open') }),
+          el('div', { class: 'kv' },
+            el('div', {}, el('span', { class: 'k', text: 'Estimate (whole plan)' }), el('span', { class: 'v', text: money(s.predicted) })),
+            el('div', {}, el('span', { class: 'k', text: 'Real profit' }), el('span', { class: 'v ' + profitClass(s.real), text: profitWords(s.real) })),
+            isNum(sum.difference_cents) ? el('div', {}, el('span', { class: 'k', text: 'Against the estimate for the packs used' }),
+              el('span', { class: 'v', text: sum.difference_cents >= 0 ? money(sum.difference_cents) + ' ahead' : money(-sum.difference_cents) + ' behind' })) : null),
+          el('div', { class: 'row' },
+            el('button', { class: 'btn', type: 'button', text: 'Details', onclick: function () { sessionDetail(detail, s.id); } }),
+            MOCK ? null : el('a', { class: 'btn', href: '/api/sessions/' + encodeURIComponent(s.id) + '/csv', download: 'ygomath-session-' + s.id + '.csv', text: 'Export CSV' }),
+            s.ended ? null : el('button', { class: 'btn primary', type: 'button', text: 'Open in Live', onclick: function () { S.live.id = s.id; store('live.id', s.id); go('live'); } }))));
+      });
+      box.appendChild(grid);
+    }, function (e) { clear(box).appendChild(el('p', { class: 'err', text: errText(e) })); });
+
+    var codes = [];
+    batches().forEach(function (b) { if (b.set_code && codes.indexOf(b.set_code) < 0) codes.push(b.set_code); });
+    if (codes.length) {
+      var tune = el('div', { class: 'card' }, el('h3', { text: 'What your packs really sell for' }),
+        el('p', { class: 'help', text: 'After 5 real sales of a set, your own prices replace the starting guess on the Plan tab.' }));
+      root.appendChild(tune);
+      codes.forEach(function (code) {
+        var line = el('p', { text: (setByCode(code) ? setByCode(code).name : code) + ': …' });
+        tune.appendChild(line);
+        api('GET', '/api/tuning?set_code=' + encodeURIComponent(code)).then(function (t) {
+          var name = setByCode(code) ? setByCode(code).name : code;
+          t = t || {};
+          line.textContent = isNum(t.typical_cents) && isNum(t.n) && t.n >= 5
+            ? name + ': low ' + money(t.low_cents) + ', typical ' + money(t.typical_cents) + ', high ' + money(t.high_cents) + ' per pack, from ' + num(t.n) + ' sales.'
+            : name + ': ' + clean(t.reason || 'not enough real sales yet (needs 5).');
+        }, function () { line.textContent = (setByCode(code) ? setByCode(code).name : code) + ': could not load.'; });
+      });
+    }
+  }
+  function sessionDetail(box, id) {
+    clear(box).appendChild(el('p', { class: 'muted', text: 'Loading…' }));
+    api('GET', '/api/sessions/' + id).then(function (d) {
+      var s = normSession(d), sum = s.summary || {};
+      var ol = el('ol', { class: 'events' });
+      s.events.forEach(function (e) { ol.appendChild(el('li', { class: 'ev' }, el('span', { class: 't', text: clock(e.at) }), el('span', { text: describe(e) }))); });
+      clear(box).appendChild(el('div', { class: 'card' },
+        el('h3', { text: s.batch_name + ', ' + formatName(s.format) }),
+        el('table', { class: 'tbl' }, el('tbody', {},
+          tr('Money in', money(sum.money_in_cents)), tr('Whatnot fees', money(sum.fees_cents)), tr('Costs', money(sum.costs_cents)),
+          tr('Real profit', profitWords(sum.net_profit_cents), 'head total'),
+          tr('Estimate for the packs used', money(sum.predicted_profit_so_far_cents)),
+          tr('Packs used', num(sum.packs_used)), tr('Hits', num(sum.hits)), tr('Orders', num(sum.orders)), tr('Average sale', money(sum.avg_sale_cents)))),
+        s.prediction && s.prediction.summary ? el('p', { class: 'help', text: 'The estimate at the start: ' + s.prediction.summary }) : null,
+        el('p', { class: 'help', text: 'Worked out with the fee rates saved when this session started.' }),
+        s.events.length ? ol : el('p', { class: 'muted', text: 'Nothing was logged.' })));
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, function (e) { clear(box).appendChild(el('p', { class: 'err', text: errText(e) })); });
+  }
+
+  /* ---------- Settings ---------- */
+  var HELP = 'https://help.whatnot.com/hc/en-us/articles/';
+  var FEE_FIELDS = [
+    { key: 'commission_bps', label: 'Whatnot commission', help: 'Taken from the item price. 8% is the standard card tier.', type: 'bps', min: 0, max: 10000, src: HELP + '4847069165965-Whatnot-seller-fees' },
+    { key: 'commission_cap_cents', label: 'No commission above this much on one order', help: '0 = no limit.', type: 'cents', min: 0, src: HELP + '27912945518733-Reduced-Commission-on-High-Value-Orders' },
+    { key: 'processing_bps', label: 'Payment processing', help: 'On everything the buyer paid: item, shipping and tax.', type: 'bps', min: 0, max: 10000, src: HELP + '4847069165965-Whatnot-seller-fees' },
+    { key: 'processing_fixed_cents', label: 'Processing fixed fee', help: 'The flat part of the processing fee.', type: 'cents', min: 0, src: HELP + '4847069165965-Whatnot-seller-fees' },
+    { key: 'fixed_fee_mode', label: 'The fixed fee is charged', help: 'Whatnot\'s pages point to every pack won. Check two orders from one buyer in Seller Hub to be sure.', type: 'choice', choices: ['per_order', 'per_buyer'], src: HELP + '36772664621837-Seller-Weekly-Orders-Report' },
+    { key: 'fee_tax_bps', label: 'Sales tax on the processing fee', help: 'Texas: your local rate × 0.8 (Houston 8.25% gives 6.6%).', type: 'bps', min: 0, max: 10000, src: HELP + '32083195713421-Taxes-on-Whatnot-commissions-and-fees' },
+    { key: 'buyer_tax_bps', label: 'Buyer\'s sales tax', help: 'Only moves the processing fee by a few cents.', type: 'bps', min: 0, max: 10000, src: HELP + '4847069165965-Whatnot-seller-fees' },
+    { key: 'buyer_shipping_cents', label: 'Shipping the buyer pays on their first purchase', help: 'Ground Advantage under 4 oz is $4.47.', type: 'cents', min: 0, src: HELP + '46768886074765-Shipping-for-sellers-in-the-US' },
+    { key: 'seller_shipping_cents', label: 'Shipping you pay per shipment', help: '0 unless you run free-shipping shows.', type: 'cents', min: 0, src: HELP + '46768886074765-Shipping-for-sellers-in-the-US' },
+    { key: 'supplies_cents', label: 'Your supplies per shipment', help: 'Top loader, envelope, tape.', type: 'cents', min: 0 },
+    { key: 'giveaway_label_cents', label: 'Label for a giveaway that ships alone', help: 'You pay this label. The exact price is not confirmed by Whatnot.', type: 'cents', min: 0, src: HELP + '11329417780365-About-giveaways-on-Whatnot' }
+  ];
+  function renderSettings() {
+    var root = clear($('#tab-settings')), st = S.state || {}, fees = st.fees || {}, settings = st.settings || {};
+    root.appendChild(el('h2', { text: 'Settings' }));
+
+    // fees
+    var sources = (st.defaults && st.defaults.fees) || st.fee_sources || {};
+    var card = el('div', { class: 'card' }, el('h3', { text: 'Whatnot fees' }));
+    if (st.fees_warning) {
+      card.appendChild(el('p', { class: 'warnbox', text: '⚠ These fees were last checked ' + (isNum(st.fees_age_days) ? num(st.fees_age_days) + ' days ago' : 'a while ago') + '. Open the source links, compare, then press the button below.' }));
+    }
+    card.appendChild(el('p', { class: 'muted', text: 'Last checked: ' + (fees.checked_on ? when(fees.checked_on) : 'never') + (isNum(st.fees_age_days) ? ' (' + num(st.fees_age_days) + ' days ago)' : '') + '. Old sessions keep the rates they started with.' }));
+    var fields = [], grid = el('div', { class: 'fields' });
+    FEE_FIELDS.forEach(function (p) {
+      var spec = Object.assign({}, p, { default: fees[p.key] != null ? fees[p.key] : (p.type === 'choice' ? 'per_order' : 0) });
+      var f = makeField(spec, null);
+      var so = sources[p.key], url = so && typeof so === 'object' ? (so.url || so.source) : (typeof so === 'string' ? so : p.src);
+      var date = so && typeof so === 'object' && (so.date || so.read_on) ? so.date || so.read_on : fees.checked_on;
+      var unsure = so && typeof so === 'object' && so.confirmed === false;
+      if (url && /^https?:\/\//.test(url)) {
+        f.node.appendChild(el('p', { class: 'src' }, el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: 'Source: Whatnot help page' }),
+          (date ? ', read ' + when(date) : '') + (unsure ? '. Whatnot does not state this exact number.' : '')));
+      } else {
+        f.node.appendChild(el('p', { class: 'src', text: 'Your own number.' }));
+      }
+      fields.push(f);
+      grid.appendChild(f.node);
+    });
+    Object.keys(fees).forEach(function (k) {
+      if (fields.some(function (f) { return f.key === k; }) || k === 'fee_check_days' || k === 'checked_on') return;
+      var d = sources[k], type = /_bps$/.test(k) ? 'bps' : /_cents$/.test(k) ? 'cents' : null;
+      if (!type || !isNum(fees[k])) return;
+      var f = makeField({ key: k, label: (d && d.label) || words(k.replace(/_bps$|_cents$/, '')), help: d && d.help, type: type, min: 0, max: type === 'bps' ? 10000 : undefined, default: fees[k] }, null);
+      if (d && typeof d.source === 'string' && /^https?:\/\//.test(d.source)) {
+        f.node.appendChild(el('p', { class: 'src' }, el('a', { href: d.source, target: '_blank', rel: 'noopener noreferrer', text: 'Source: Whatnot help page' }), d.read_on ? ', read ' + when(d.read_on) : ''));
+      }
+      fields.push(f);
+      grid.appendChild(f.node);
+    });
+    var days = makeField({ key: 'fee_check_days', label: 'Remind me to re-check fees after this many days', type: 'int', min: 1, max: 3650,
+      default: isNum(settings.fee_check_days) ? settings.fee_check_days : isNum(fees.fee_check_days) ? fees.fee_check_days : 30 }, null);
+    grid.appendChild(days.node);
+    card.appendChild(grid);
+    var err = el('p', { class: 'err', role: 'alert' });
+    var save = el('button', { class: 'btn primary big', type: 'button', text: 'Save fees', onclick: function () {
+      err.textContent = '';
+      var out = {}, ok = true, k;
+      for (k in fees) if (Object.prototype.hasOwnProperty.call(fees, k)) out[k] = fees[k];
+      fields.forEach(function (f) { var r = f.read(); if (!r.ok) ok = false; else if (!r.omit) out[f.key] = r.value; });
+      var d = days.read();
+      if (!ok || !d.ok) { err.textContent = 'Fix the marked fields first.'; return; }
+      out.fee_check_days = d.value;
+      save.disabled = true;
+      api('PUT', '/api/settings', { fees: out, fee_check_days: d.value }).then(function () { toast('Fees saved. New plans and sessions use them.'); return refreshState(); })
+        .then(function () { renderSettings(); }, function (e) { save.disabled = false; err.textContent = errText(e); });
+    } });
+    var checked = el('button', { class: 'btn big', type: 'button', text: 'I checked the fees today', onclick: function () {
+      checked.disabled = true;
+      api('POST', '/api/settings/fees-checked', {}).then(function () { toast('Thanks. The reminder is reset.'); return refreshState(); })
+        .then(function () { renderSettings(); }, function (e) { checked.disabled = false; err.textContent = errText(e); });
+    } });
+    card.appendChild(err);
+    card.appendChild(el('div', { class: 'row2' }, checked, save));
+    root.appendChild(card);
+
+    // per-set: prices and pull rates
+    if (sets().length) {
+      var pick = el('select', { class: 'bigsel', 'aria-label': 'Set' });
+      sets().forEach(function (s) { pick.appendChild(el('option', { value: s.code, text: s.name + ' (' + s.code + ')' })); });
+      var keep = store('settings.set');
+      if (keep && setByCode(keep)) pick.value = keep;
+      var priceBox = el('div'), rateBox = el('div');
+      pick.onchange = function () { store('settings.set', pick.value); drawPrices(priceBox, pick.value); drawRates(rateBox, pick.value); };
+      root.appendChild(el('div', { class: 'card' }, el('h3', { text: 'Prices and pull rates' }), el('label', { class: 'label', text: 'Set' }), pick));
+      root.appendChild(priceBox);
+      root.appendChild(rateBox);
+      drawPrices(priceBox, pick.value);
+      drawRates(rateBox, pick.value);
+    }
+
+    // phone
+    var phone = settings.phone || st.phone || null;
+    if (phone && typeof phone === 'object') {
+      var pcard = el('div', { class: 'card' }, el('h3', { text: 'Phone' }));
+      var purl = phone.url || '';
+      if (phone.enabled === false || (!purl && phone.up === false)) {
+        pcard.appendChild(el('p', { class: 'muted', text: phone.note || 'The phone page is off. It needs Tailscale running on this PC.' }));
+      } else if (purl) {
+        pcard.appendChild(el('p', {}, 'On your iPhone, with Tailscale on, open: ', el('b', { class: 'addr', text: purl })));
+      }
+      if (phone.pin) {
+        pcard.appendChild(el('p', {}, 'PIN: ', el('b', { class: 'pin', text: phone.pin })));
+        var perr = el('p', { class: 'err', role: 'alert' }), parmed = false;
+        var pbtn = el('button', { class: 'btn', type: 'button', text: 'Make a new PIN' });
+        pbtn.onclick = function () {
+          if (!parmed) { parmed = true; pbtn.textContent = 'Tap again: every phone must log in again'; setTimeout(function () { parmed = false; pbtn.textContent = 'Make a new PIN'; }, 4000); return; }
+          pbtn.disabled = true;
+          api('POST', '/api/settings/new-pin', {}).then(function () { toast('New PIN made.'); return refreshState(); })
+            .then(function () { renderSettings(); }, function (e) { pbtn.disabled = false; perr.textContent = errText(e); });
+        };
+        pcard.appendChild(perr);
+        pcard.appendChild(pbtn);
+      } else if (settings.client === 'phone') {
+        pcard.appendChild(el('p', { class: 'muted', text: 'The PIN is only shown on the PC.' }));
+      }
+      root.appendChild(pcard);
+    }
+    root.appendChild(el('p', { class: 'muted pad', text: 'YGOMath ' + clean(st.version || '') + (MOCK ? ' · test data (mock mode)' : '') }));
+  }
+  function drawPrices(box, code) {
+    clear(box);
+    var card = el('div', { class: 'card' }, el('h3', { text: 'Prices' }), el('p', { class: 'muted', text: 'Loading…' }));
+    box.appendChild(card);
+    function fill(d, note) {
+      var list = Array.isArray(d) ? d : (d && d.prices) || [];
+      clear(card).appendChild(el('h3', { text: 'Prices' }));
+      card.appendChild(el('p', { class: 'help', text: 'Market prices from TCGplayer through TCGCSV (a free daily copy), or typed by you. Each has its date.' }));
+      if (note) card.appendChild(el('p', { class: note.bad ? 'err' : 'muted', text: note.text }));
+      if (!list.length) card.appendChild(el('p', { class: 'muted', text: 'No prices saved for this set yet.' }));
+      else {
+        var tb = el('tbody');
+        list.forEach(function (p) {
+          tb.appendChild(el('tr', {}, el('th', { scope: 'row' }, p.name || p.product || words(p.kind || 'item'), el('span', { class: 'sub', text: [p.kind ? words(p.kind) : '', p.source || '', when(p.taken_at)].filter(Boolean).join(' · ') })),
+            el('td', { class: 'n', text: money(p.market_cents) })));
+        });
+        card.appendChild(el('table', { class: 'tbl' }, el('thead', {}, el('tr', {}, el('th', { text: 'Product' }), el('th', { class: 'n', text: 'Market price' }))), tb));
+      }
+      var upd = el('button', { class: 'btn', type: 'button', text: 'Update prices', onclick: function () {
+        upd.disabled = true;
+        upd.textContent = 'Updating…';
+        api('POST', '/api/prices/update', { set_code: code }).then(function (r) {
+          toast('Prices are up to date.');
+          return r && (r.prices || Array.isArray(r)) ? fill(r) : load();
+        }, function (e) { load({ bad: true, text: errText(e) }); });
+      } });
+      var name = el('input', { type: 'text', maxlength: '80', placeholder: 'e.g. Booster pack', 'aria-label': 'Product name' });
+      var kind = el('select', { 'aria-label': 'Kind' });
+      ['pack', 'box', 'case', 'tin', 'other'].forEach(function (k) { kind.appendChild(el('option', { value: k, text: words(k) })); });
+      var price = makeField({ key: 'market_cents', label: 'Price', type: 'cents', required: true, min: 0 }, null);
+      var merr = el('p', { class: 'err', role: 'alert' });
+      var addBtn = el('button', { class: 'btn', type: 'button', text: 'Save my price', onclick: function () {
+        merr.textContent = '';
+        var p = price.read();
+        if (!name.value.trim()) { merr.textContent = 'Type the product name.'; return; }
+        if (!p.ok) return;
+        addBtn.disabled = true;
+        api('PUT', '/api/prices/manual', { set_code: code, kind: kind.value, name: name.value.trim(), market_cents: p.value }).then(function () { toast('Price saved.'); load(); },
+          function (e) { addBtn.disabled = false; merr.textContent = errText(e); });
+      } });
+      card.appendChild(el('div', { class: 'row' }, upd));
+      card.appendChild(el('details', { class: 'more' }, el('summary', { text: 'Type a price yourself' }),
+        el('div', { class: 'fields' }, el('div', { class: 'field' }, el('span', { class: 'label', text: 'Product' }), name), el('div', { class: 'field' }, el('span', { class: 'label', text: 'Kind' }), kind), price.node),
+        merr, addBtn));
+    }
+    function load(note) {
+      return api('GET', '/api/prices?set_code=' + encodeURIComponent(code)).then(function (d) { fill(d, note); },
+        function (e) { clear(card).appendChild(el('h3', { text: 'Prices' })); card.appendChild(el('p', { class: 'err', text: errText(e) })); });
+    }
+    load();
+  }
+  function drawRates(box, code) {
+    clear(box);
+    var card = el('div', { class: 'card' }, el('h3', { text: 'Pull rates' }), el('p', { class: 'muted', text: 'Loading…' }));
+    box.appendChild(card);
+    delete rateCache[code];
+    loadRates(code).then(function (list) {
+      clear(card).appendChild(el('h3', { text: 'Pull rates' }));
+      card.appendChild(el('p', { class: 'help', text: 'How often each rarity shows up. A count per box (for hits that come a steady number per box), a chance per pack (for rare chases), or both. Konami publishes no odds for core sets, so most of these come from box tallies.' }));
+      var rows = [], wrap = el('div', { class: 'rates' });
+      function addRow(r) {
+        r = r || { rarity: '', per_pack: null, per_box: null, source: 'typed by you', confirmed: false };
+        var nameIn = el('input', { type: 'text', maxlength: '60', value: r.rarity || '', placeholder: 'Rarity name', 'aria-label': 'Rarity' });
+        var perBox = makeField({ key: 'per_box', label: 'Per box', type: 'float', min: 0 }, isNum(r.per_box) ? TYPES.float.show(r.per_box) : null);
+        var perPack = makeField({ key: 'per_pack', label: 'Chance per pack', type: 'prob' }, isNum(r.per_pack) ? TYPES.prob.show(r.per_pack) : null);
+        var src = r.source && /^https?:\/\//.test(r.source) ? el('a', { href: r.source, target: '_blank', rel: 'noopener noreferrer', text: 'Source' }) : el('span', { text: r.source ? 'Source: ' + r.source : 'No source' });
+        var row = el('div', { class: 'rate' },
+          el('div', { class: 'field' }, el('span', { class: 'label', text: 'Rarity' }), nameIn), perBox.node, perPack.node,
+          el('p', { class: 'src' }, el('span', { class: 'flag ' + (r.confirmed ? 'yes' : 'no'), text: r.confirmed ? '✓ Official odds' : '? Community tally, not confirmed' }), ' · ', src, r.text ? ' · ' + r.text : ''));
+        rows.push({ orig: r, nameIn: nameIn, perBox: perBox, perPack: perPack });
+        wrap.appendChild(row);
+      }
+      list.forEach(addRow);
+      if (!list.length) card.appendChild(el('p', { class: 'warnbox', text: 'No pull rates are saved for this set. Rip til you hit will ask for your own hit chance, or add rarities here.' }));
+      card.appendChild(wrap);
+      var err = el('p', { class: 'err', role: 'alert' });
+      var save = el('button', { class: 'btn primary', type: 'button', text: 'Save pull rates', onclick: function () {
+        err.textContent = '';
+        var out = [], ok = true;
+        rows.forEach(function (rw) {
+          var name = rw.nameIn.value.trim(), b = rw.perBox.read(), p = rw.perPack.read();
+          if (!b.ok || !p.ok) { ok = false; return; }
+          if (!name) return; // an empty name removes the row
+          var o = {}, k;
+          for (k in rw.orig) if (Object.prototype.hasOwnProperty.call(rw.orig, k)) o[k] = rw.orig[k];
+          o.rarity = name;
+          var nb = b.omit ? null : b.value, np = p.omit ? null : p.value;
+          // keep the saved number unless it was really retyped (the box shows it rounded)
+          var sameB = same(nb, rw.orig.per_box, 1e-4), sameP = same(np, rw.orig.per_pack, 1e-6);
+          o.per_box = sameB ? (rw.orig.per_box == null ? null : rw.orig.per_box) : nb;
+          o.per_pack = sameP ? (rw.orig.per_pack == null ? null : rw.orig.per_pack) : np;
+          if ((!sameB || !sameP) && rw.orig.rarity) { o.source = 'changed by you'; o.confirmed = false; }
+          out.push(o);
+        });
+        if (!ok) { err.textContent = 'Fix the marked fields first.'; return; }
+        save.disabled = true;
+        api('PUT', '/api/pullrates/' + encodeURIComponent(code), { rarities: out }).then(function () { toast('Pull rates saved.'); delete rateCache[code]; return refreshState(); })
+          .then(function () { drawRates(box, code); }, function (e) { save.disabled = false; err.textContent = errText(e); });
+      } });
+      card.appendChild(err);
+      var back = el('button', { class: 'btn', type: 'button', text: 'Back to the built-in rates' }), barmed = false;
+      back.onclick = function () {
+        if (!barmed) { barmed = true; back.textContent = 'Tap again to drop your changes'; setTimeout(function () { barmed = false; back.textContent = 'Back to the built-in rates'; }, 4000); return; }
+        back.disabled = true;
+        api('PUT', '/api/pullrates/' + encodeURIComponent(code), { reset: true }).then(function () { toast('Built-in rates are back.'); return refreshState(); })
+          .then(function () { drawRates(box, code); }, function (e) { back.disabled = false; err.textContent = errText(e); });
+      };
+      var sInfo = setByCode(code);
+      card.appendChild(el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Add a rarity', onclick: function () { addRow(null); } }), save,
+        sInfo && (sInfo.overridden || sInfo.override_updated) ? back : null));
+    });
+  }
+
+  var RENDER = { inventory: function () { renderInventory(); }, plan: renderPlan, compare: renderCompare, live: renderLive, history: renderHistory, settings: renderSettings };
+
+  /* ---------- start ---------- */
+  function boot() {
+    window.addEventListener('hashchange', function () { showTab(location.hash.slice(1)); });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) livePoll(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeSheet(); hideTip(); } });
+    window.addEventListener('scroll', hideTip, { passive: true });
+    refreshState().then(function () {
+      $('#boot').hidden = true;
+      var want = location.hash.slice(1);
+      if (!want && store('live.id') != null) want = 'live';
+      showTab(want || (batches().length ? 'plan' : 'inventory'));
+    }, function (e) {
+      var b = clear($('#boot'));
+      b.className = 'pad';
+      b.appendChild(el('p', { class: 'err', text: errText(e) }));
+      b.appendChild(el('button', { class: 'btn primary big', type: 'button', text: 'Try again', onclick: function () { location.reload(); } }));
+    });
+  }
+  if (MOCK) {
+    var sc = document.createElement('script');
+    sc.src = 'mock.js';
+    sc.onload = boot;
+    sc.onerror = function () { $('#boot').textContent = 'mock.js is missing.'; };
+    document.head.appendChild(sc);
+  } else {
+    boot();
+  }
+})();

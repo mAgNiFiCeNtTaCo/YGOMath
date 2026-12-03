@@ -1,0 +1,205 @@
+# YGOMath build contract (2026-12-03)
+
+The rulebook every build station follows. Read PLAN.md (what the user approved) and RESEARCH.md (the facts) first.
+If something here is wrong or missing, write it in your report (`specs/REPORT-<station>.md`) and do the closest
+sensible thing; never silently change another station's files.
+
+## Ground rules
+- Python 3.14 standard library only (no pip installs). Vanilla HTML/CSS/JS, no CDN, no frameworks.
+- Follow `D:\ClaudeProjects\CLAUDE.md`: never open secret files (here: `data/phone.json` holds the PIN; never print
+  it), never change other projects. Yugioh_NewsBot's `newsbot.db` may be opened READ-ONLY (`?mode=ro`); nothing
+  else in that data folder may be opened.
+- **Money is integer cents everywhere** (`*_cents` fields). Rates are integer basis points (`*_bps`: 8% = 800,
+  2.9% = 290, 6.6% = 660). Probabilities are floats 0..1. The UI converts to "$1.23" / "8.00%" for display only.
+- All maths lives in ONE module, `ygomath/calc.py`. The server and the page never do money maths themselves
+  (the page may add up nothing; it shows what the API returns).
+- User-facing text: plain words, no jargon without a one-line explanation, never "guaranteed profit". Every
+  estimate shows its range and chance of a loss.
+- Ports: PC 127.0.0.1:5480, phone on the Tailscale address :5481. Tests use 5482-5489.
+- Live data folder: `data/` in the project (gitignored). Tests use temp folders, never `data/`.
+
+## File ownership
+| Station | Owns |
+|---|---|
+| Calc | `ygomath/calc.py`, `ygomath/defaults.json`, `tests/test_calc.py`, `specs/REPORT-calc.md` |
+| Server | `ygomath/__init__.py`, `ygomath/paths.py`, `ygomath/db.py`, `ygomath/prices.py`, `ygomath/pullrates.py`, `ygomath/server.py`, `ygomath/pull_rates.json`, `launch.pyw`, `tools/`, `tests/test_server.py`, `tests/test_db.py`, `tests/test_prices.py`, `tests/fixtures/`, `specs/REPORT-server.md` |
+| UI | `web/` (index.html, app.js, app.css, icon.svg, login.html), `specs/REPORT-ui.md` |
+| Orchestrator | CONTRACT.md, PLAN.md, RESEARCH.md, README.md, HOW_TO_USE.md, `.gitignore` |
+
+## 1. `ygomath/calc.py` (Calc station)
+
+### 1.1 Rounding
+`pct(amount_cents, bps) = (amount_cents * bps + 5000) // 10000` (half up), for non-negative amounts. Every fee is
+rounded to the cent on its own, per order, the way a receipt shows it.
+
+### 1.2 Fees (`ygomath/defaults.json` holds the defaults with source URL + date read for each)
+```
+FeeSettings fields (dict in JSON, dataclass in Python; from_dict/to_dict):
+  commission_bps            800    # TCG standard tier
+  commission_cap_cents      150000 # 0% commission on the part of one order above $1,500 (0 = no cap)
+  processing_bps            290
+  processing_fixed_cents    30
+  fixed_fee_mode            "per_order"   # or "per_buyer" (the $0.30 once per shipment)
+  fee_tax_bps               660    # Texas: sales tax on the processing fee (local 8.25% x 0.8)
+  buyer_tax_bps             825    # buyer's sales tax, on item + buyer-paid shipping (only moves processing)
+  buyer_shipping_cents      447    # what the buyer pays on their FIRST purchase of the show
+  seller_shipping_cents     0      # what the seller pays per shipment (free-shipping shows)
+  supplies_cents            0      # seller's supplies per shipment (top loader, envelope, etc.)
+  giveaway_label_cents      447    # label the seller pays per giveaway that ships alone
+  checked_on                "2026-12-02"
+  fee_check_days            30
+```
+`order_fees(item_cents, fees, first_in_shipment) -> dict(commission_cents, processing_cents, fee_tax_cents,
+total_fees_cents, buyer_paid_cents, seller_keeps_cents)`:
+- commission = pct(min(item, cap) if cap else item, commission_bps)
+- buyer_paid = item + pct(item, buyer_tax) + (shipping + pct(shipping, buyer_tax) if first_in_shipment else 0)
+- processing = pct(buyer_paid, processing_bps) + (fixed if per_order or first_in_shipment else 0)
+- fee_tax = pct(processing, fee_tax_bps)
+- seller_keeps = item - commission - processing - fee_tax (seller_shipping and supplies are costs, counted per
+  shipment by the format, not here)
+
+`shipment_fees(item_cents_list, fees) -> dict` (one buyer, several packs in one show: the first item carries
+shipping): totals of the above plus per-item rows. This is the "combined order" function.
+
+### 1.3 Inventory
+`batch_cost(price_paid_cents, tax_paid_cents, shipping_in_cents, quantity, packs_per_unit) -> dict(total_cost_cents,
+packs, cost_per_pack_cents)`; cost_per_pack rounded half up; profit maths always uses total cost for whole-batch
+results and exact `total/packs` (float) internally per pack, rounding only results.
+
+### 1.4 Validation
+`ValidationError(ValueError)` with a plain-words message naming the field (e.g. "Price paid can't be negative.").
+Rules: cents >= 0; sale prices >= 1 cent; quantities and packs integers >= 1; bps 0..10000; probabilities 0..1;
+low <= typical <= high. Functions never return NaN/Infinity: guard every division.
+
+### 1.5 Hit model (pull rates)
+A product's pull entry (shape of `ygomath/pull_rates.json`, built by Server from `research/pull_rates.json`):
+`{"code","name","product","packs_per_box","cards_per_pack","boxes_per_case","rarities":[{"rarity","per_pack"|null,
+"per_box"|null,"text","source","confirmed"}],"notes"}`.
+`hit_model(entry_rarities, chosen_rarities, packs_per_box, manual_per_pack=None) -> HitModel`:
+- rarities with `per_box`: the integer part is placed in that many distinct random packs of each box (without
+  replacement); a fractional remainder becomes a per-pack chance remainder/packs_per_box.
+- rarities with `per_pack`: an independent chance in every pack.
+- no usable data (no chosen rarity has a rate, or the combined chance is 0 or 1): `HitModel.warning` says so and
+  the format result asks for `manual_per_pack` (0 < p < 1).
+- `HitModel.per_pack_chance()`: average chance a pack has at least one hit.
+- `HitModel.expected_packs_to_hit()`: independent model: 1/p (geometric mean); fixed per-box model from a fresh
+  box with k hits in n packs: (n+1)/(k+1).
+
+### 1.6 Formats
+`format_specs() -> list` for the UI to draw forms: `{"id","name","allowed":bool,"rule"(if not allowed: quote +
+source URL),"summary","params":[{"key","label","help","type":"cents|int|bps|choice|bool|prob","default","min",
+"max","choices"}]}`. Format ids:
+- `single_packs`: auction or buy-it-now. Params: packs (int), price_low/typical/high_cents, mode
+  (auction|bin), sell_through_bps (bin: chance a listed pack sells; unsold packs are kept), packs_per_buyer (avg),
+  kept_packs, giveaways, giveaway_prize_cents (default = cost per pack), giveaway_bundled_bps, refund_bps,
+  promo_cents.
+- `rtyh_one_price`: buyer pays one price per run; seller opens packs until `target_hits` hits. Params:
+  run_price_low/typical/high_cents, hit_rarities (list), manual_per_pack, target_hits (1), pack_min (0),
+  pack_max (0 = none; at the max the run ends, buyer keeps what was opened), runs (int; 0 = keep selling runs until
+  the product runs out), out_of_stock (refund|open_more), extra_pack_cents (cost of a pack bought to finish a
+  run, default cost per pack), runs_per_buyer, seller_keeps_value_cents (value per pack of cards the seller keeps,
+  default 0), plus giveaways/refund/promo as above.
+- `rtyh_per_pack`: buyer pays per pack and chases a hit; same pull params; price_low/typical/high_cents; packs
+  (stock to use); shows packs per chase.
+- `pack_break`: box sold as slots, each buyer gets one pack. Params: slots (default packs), slot_price_low/
+  typical/high_cents, mode (random|pick), sell_through_bps, unsold (keep|cancel), slots_per_buyer, + extras.
+- `type_break`: attribute/type/archetype spots. Params: spots, spot_price_low/typical/high_cents,
+  sell_through_bps, unsold_value_cents, spots_per_buyer, + extras.
+- `giveaway_plan`: just the cost of N giveaways (prize, label, bundled share, supplies) for a show.
+- Not allowed (allowed=false, no calculator): `pack_battle`, `hit_or_refund`. Rule text quoted from RESEARCH.md §2.
+
+`run_format(format_id, params, batch, fees, pull_entry, runs=10000, seed=20261202) -> Result` (dict):
+```
+{"format","allowed","label", "params" (validated, defaults filled),
+ "expected": {"money_in_cents","fees":{"commission_cents","processing_cents","fee_tax_cents","total_cents"},
+   "costs":{"product_cents","shipping_cents","supplies_cents","giveaways_cents","promo_cents","refunds_cents",
+            "total_cents"},
+   "net_profit_cents","profit_per_pack_cents","margin_bps","packs_used"},
+ "exact": {... analytic expected values where the format has them, else null},
+ "break_even": {"price_cents","unit":"per pack|per run|per slot|per spot","note"},
+ "sim": {"runs","seed","p_loss","p10_cents","p50_cents","p90_cents","min_cents","max_cents","mean_cents",
+         "histogram":[{"from_cents","to_cents","count"}] (20 bins)},
+ "stats": {format-specific, e.g. rtyh: avg_packs_per_run, p_first_pack_hit, p_run_over_2x_avg, p95_packs_per_run,
+           p_out_of_stock, out_of_stock_cost_cents, runs_completed_mean, multi_hit_packs_mean},
+ "warnings":[...], "summary": "one plain line like PLAN.md's example"}
+```
+- Sale prices are drawn from a triangular distribution (low, typical, high), rounded to the cent, at least 1.
+- Uses `random.Random(seed)`: the same inputs give the same answer.
+- Expected values in "expected" are the simulation means (consistent with the range); "exact" holds closed
+  forms used by the tests (e.g. single packs at fixed price: exact; rtyh: expected packs per run).
+- Break-even: the lowest typical price (cents, low/high moved by the same amount) at which the simulated mean
+  profit is >= 0, found by bisection on a smaller run count (2,000) with the same seed.
+- margin_bps = net_profit / money_in (0 when money_in is 0).
+- The product cost counted is the cost of the packs used (opened, sold, given away or refunded); kept/unsold
+  packs are not a cost of this rip and are reported in stats.
+
+`compare(batch, fees, pull_entry, params_by_format, runs, seed) -> {"results":[...], "best_expected": id,
+"lowest_risk": id}`; lowest risk = smallest p_loss, ties broken by highest p10.
+
+### 1.7 Live + history
+Event dicts (stored by Server, in order): `{"type":"sale","price_cents","new_buyer":bool,"packs":1}`,
+`{"type":"hit","rarity"}`, `{"type":"giveaway","prize_cents","shipped_alone":bool}`, `{"type":"refund",
+"price_cents"}`, `{"type":"kept","packs"}`, `{"type":"promo","cents"}`, `{"type":"run","price_cents","new_buyer",
+"packs_opened"}` (one rip-til-you-hit run).
+`live_summary(events, fees, cost_per_pack_cents, prediction) -> dict(money_in_cents, fees_cents, costs_cents,
+net_profit_cents, packs_used, hits, orders, shipments, predicted_profit_so_far_cents (prediction's profit per
+pack x packs used), difference_cents, avg_sale_cents)`. Uses the FEES SNAPSHOT saved with the session.
+`tune_prices(sale_prices_cents, market_pack_cents=None) -> {"low_cents","typical_cents","high_cents","n",
+"ratio_bps"}` from real sales (10th/50th/90th percentile; needs n >= 5, else null with a reason).
+
+### 1.8 Tests (`tests/test_calc.py`, `python -m unittest discover -s tests`)
+Hand-worked examples with the arithmetic in comments: one order; combined order (3 packs one buyer: one
+shipping, three $0.30); per_buyer mode; cost per pack; break-even (fixed-price single packs, checkable by hand);
+expected packs until a hit (geometric 1/p and box (n+1)/(k+1)); Monte Carlo mean within a stated tolerance of
+the exact value (state it: e.g. within 3 standard errors); validation messages; edge cases (p=0, p=1, missing
+data, out of stock, hit in first pack, two hits in one pack). RESEARCH.md §1 worked example: $1 pack, first
+purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4.11.
+
+## 2. Server (Server station) — `python -m ygomath.server` (also `launch.pyw`)
+- Pattern to copy (read-only): `D:\ClaudeProjects\Yugioh_NewsBot\newsbot\server.py` (PC listener + phone
+  listener on the Tailscale address only, 6-digit PIN in `data/phone.json`, cookie sessions, lockout after 5
+  wrong PINs, `is_tailscale`, `tailscale_ip`, `tailscale_dns_name`, Host header check) and `newsbot\http.py`
+  `Fetcher`, `newsbot\sources\tcgcsv.py` (keep products with no `Number` for sealed). Copy, don't import.
+- SQLite `data/ygomath.db`: batches, sessions (format, params, prediction JSON, **fees snapshot JSON**, started,
+  ended), events (session_id, seq, json, at), prices (set_code, product kind/name, market/low cents, taken_at,
+  source), settings (key/value JSON), pull overrides.
+- Prices: TCGCSV with a custom User-Agent ("YGOMath/1.0 (personal seller tool)"), 100 ms between requests,
+  `last-updated.txt` first, at most once a day per set, everything saved; offline -> last saved with its date;
+  manual price entry. Singles from NewsBot's `newsbot.db` read-only (`price_last` where source='tcgplayer' and
+  set_code like '<CODE>-%'), falling back to TCGCSV products when missing or older than 3 days.
+- JSON API (all money in cents). Errors: HTTP 400 `{"error": "<plain words>"}` from ValidationError; never 500
+  text to the page.
+  - `GET /api/state` -> {settings, fees, fees_age_days, fees_warning, formats: calc.format_specs(), batches, sets
+    (code, name, product, packs_per_box, has_rates), version}
+  - `POST /api/batches`, `PUT /api/batches/<id>`, `DELETE /api/batches/<id>` (archive). Batch fields: id, name,
+    set_code, kind (box|case|pack|tin|other), quantity, packs_per_unit, price_paid_cents, tax_paid_cents,
+    shipping_in_cents, created, packs_left, + calc.batch_cost output.
+  - `POST /api/plan` {batch_id, format, params} -> calc.run_format result
+  - `POST /api/compare` {batch_id, params_by_format} -> calc.compare
+  - `POST /api/sessions` {batch_id, format, params} -> session (stores prediction + fees snapshot)
+  - `GET /api/sessions` (history: predicted vs real per session), `GET /api/sessions/<id>` (events + live_summary)
+  - `POST /api/sessions/<id>/events` {event}, `DELETE /api/sessions/<id>/events/<seq>` (undo),
+    `POST /api/sessions/<id>/end`, `GET /api/sessions/<id>/csv`
+  - `GET /api/settings`, `PUT /api/settings` {fees, fee_check_days}, `POST /api/settings/fees-checked`
+  - `GET /api/prices?set_code=`, `POST /api/prices/update` {set_code}, `PUT /api/prices/manual`
+  - `PUT /api/pullrates/<code>` (override a set's rates), `GET /api/tuning?set_code=`
+  - Phone: `/login` + `POST /api/login` {pin}; the PC page shows the PIN on Settings (PC only).
+- `tools/install.py`: Desktop + Start menu shortcut "YGOMath" (runs `launch.pyw`, opens the browser);
+  `tools/phone_firewall.py` like NewsBot's (prints the one admin command, runs nothing as admin itself).
+
+## 3. UI (UI station) — `web/`
+- One page, tabs: Inventory, Plan, Compare, Live, History, Settings. Phone first: readable at 390 px wide, buttons
+  at least 56 px tall in Live, few taps. Dark theme fits the stream setup but keep contrast high.
+- Forms are drawn from `formats[].params` (labels, help, defaults). Dollars typed as "4.50", percents as "8";
+  converted to cents/bps before sending; the API's error message shown next to the form, never a crash, never
+  "NaN"/"Infinity"/"undefined" on screen.
+- Result card: the one-line summary, money in / fees / costs / net profit / per pack / margin / break-even, chance
+  of a loss, best-typical-worst (p90/p50/p10), the profit-spread chart (inline SVG histogram, loss bars and profit
+  bars in two colours, zero line), warnings, stats. Label: "Estimate from 10,000 simulated shows".
+- Not-allowed formats shown greyed with the rule and its source link.
+- Live: pick or start a session, big "Pack sold" (price field remembers last price; toggle "new buyer"), "Hit!"
+  (rarity buttons), "Giveaway", "Refund", "Undo"; running profit vs estimate in large type; polling every 3 s so
+  PC and phone stay in step; lists must not redraw under the user's thumb.
+- Settings: fee fields with source link + date; red banner when fees are older than fee_check_days; "I checked the
+  fees today" button; price list with dates and manual entry; pull rates per set with source/confirmed flags.
+- Read the `dataviz` skill before drawing the chart.

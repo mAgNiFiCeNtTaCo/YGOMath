@@ -1,0 +1,14 @@
+{
+ "success": true,
+ "errors": [],
+ "results": [
+  {"productId": 711263, "lowPrice": 41.97, "midPrice": 59.46, "highPrice": 129.31, "marketPrice": 50.21, "directLowPrice": null, "subTypeName": "Normal"},
+  {"productId": 711264, "lowPrice": 1.95, "midPrice": 4.06, "highPrice": 5.99, "marketPrice": 2.2, "directLowPrice": null, "subTypeName": "Normal"},
+  {"productId": 725351, "lowPrice": 25.0, "midPrice": 30.99, "highPrice": 59.0, "marketPrice": 31.49, "directLowPrice": null, "subTypeName": "Normal"},
+  {"productId": 711265, "lowPrice": 600.0, "midPrice": 650.0, "highPrice": 700.0, "marketPrice": null, "directLowPrice": null, "subTypeName": "Normal"},
+  {"productId": 719864, "lowPrice": 10.5, "midPrice": 13.0, "highPrice": 30.0, "marketPrice": 12.34, "directLowPrice": null, "subTypeName": "1st Edition"},
+  {"productId": 719900, "lowPrice": 230.0, "midPrice": 260.0, "highPrice": 400.0, "marketPrice": 249.68, "directLowPrice": null, "subTypeName": "1st Edition"},
+  {"productId": 719950, "lowPrice": null, "midPrice": null, "highPrice": null, "marketPrice": null, "directLowPrice": null, "subTypeName": "1st Edition"},
+  {"productId": 999999, "lowPrice": 1.0, "midPrice": 1.0, "highPrice": 1.0, "marketPrice": 1.0, "directLowPrice": null, "subTypeName": "Normal"}
+ ]
+}

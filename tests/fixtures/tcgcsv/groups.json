@@ -1,0 +1,15 @@
+{
+ "totalItems": 4,
+ "success": true,
+ "errors": [],
+ "results": [
+  {"groupId": 24822, "name": "Glorious Victors", "abbreviation": "GLVI", "isSupplemental": false,
+   "publishedOn": "2026-12-04T00:00:00", "modifiedOn": "2026-08-25T20:31:08.153", "categoryId": 2},
+  {"groupId": 24815, "name": "Beyond the Brave", "abbreviation": "BETB", "isSupplemental": false,
+   "publishedOn": "2026-10-09T00:00:00", "modifiedOn": "2026-10-27T20:49:26.19", "categoryId": 2},
+  {"groupId": 23999, "name": "Rarity Collection V", "abbreviation": "", "isSupplemental": false,
+   "publishedOn": "2026-04-17T00:00:00", "modifiedOn": "2026-04-20T10:00:00", "categoryId": 2},
+  {"groupId": 24707, "name": "Magnificent Monsters", "abbreviation": "MAMO", "isSupplemental": false,
+   "publishedOn": "2026-09-04T00:00:00", "modifiedOn": "2026-10-23T13:37:11.297", "categoryId": 2}
+ ]
+}

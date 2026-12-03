@@ -1,0 +1,67 @@
+# How to use YGOMath
+
+YGOMath tells you, before a stream, whether a rip is likely to make money after Whatnot's fees, and how likely
+it is to lose. Every number is an estimate from 10,000 simulated shows. Real shows vary.
+
+## Before the stream (on the PC)
+1. **Inventory:** add what you bought: the set, box / case / packs / tin, how many, what you paid, the sales tax
+   you paid, and what shipping it cost to get to you. YGOMath works out your **cost per pack**.
+2. **Plan:** pick the batch, pick a format, fill in your prices (or leave them empty to use the starting guess),
+   and press **Work it out**.
+3. **Compare:** every allowed format side by side for the same batch. **★ Best expected profit** is the one that
+   makes the most on an average show. **◆ Lowest risk** is the one least likely to lose money.
+4. **Settings:** check the fees once a month (a red banner reminds you after 30 days), then press
+   **I checked the fees today**. Press **Update prices** for a set to get today's TCGplayer market prices.
+
+## During the stream (on the iPhone)
+Open the phone address shown in Settings (Tailscale must be on, on the PC and the phone) and type the PIN.
+On **Live**, start a session from your plan, then:
+- **Pack sold:** type the price once; it stays for the next pack. Tap **New buyer** when it's someone's first
+  purchase of the show (their shipping is part of Whatnot's 2.9%), **Same buyer** when it ships with an earlier order.
+- **Hit!** tap the rarity. **Giveaway**, **Refund**, and **Undo** for a wrong tap.
+- The big number is your profit so far; under it, what the estimate expected by now.
+
+## After the stream
+**History** shows each session, estimate against real, and exports it to CSV. After 5 or more real sales,
+"What your packs really sell for" replaces the starting guess with your own prices.
+
+## What the numbers on a result mean
+- **Money in:** what buyers paid for the items (not their shipping or tax).
+- **Whatnot fees:** 8% commission on the item, 2.9% + $0.30 processing on everything the buyer paid (item,
+  their shipping, tax), and Texas sales tax on the processing fee. The $0.30 is charged on every pack won, even
+  when one buyer wins several.
+- **Your costs:** the packs used, supplies, giveaways, promotion, refunds.
+- **Net profit, profit per pack, margin** (profit as a share of money in).
+- **Break-even:** the lowest typical price at which an average show stops losing money.
+- **Chance of a loss:** how many of the 10,000 simulated shows lost money.
+- **Bad / Typical / Good show:** 1 show in 10 does worse than "Bad", half do better than "Typical", 1 in 10 does
+  better than "Good". The chart shows all 10,000: red bars lost money, blue bars made money.
+
+## Each format in plain words
+- **Single packs:** each pack sold on its own, by auction or buy it now. No pull risk: the cards are the
+  buyer's. The risk is a quiet room: the result also shows what you keep if a pack goes for the auction start price.
+  Cheap packs lose a lot to the $0.30 per order.
+- **Rip til you hit, one price:** the buyer pays once, you open packs until the hit. **The dry run is your cost.**
+  Watch "Average packs opened per run" against your price, and "A long run" (1 run in 20 is longer than that).
+  Set a **pack maximum** to cap the risk, and say it in the listing. If the product runs out mid-run, choose
+  **Refund the buyer** or **Open more product**; the result shows how often that happens and what it costs.
+- **Rip til you hit, per pack:** the buyer pays for each pack and chases the hit. The risk is the buyer's; for you
+  it's selling packs at your price, with one shipment per chase.
+- **Pack break (slots):** the box sold as numbered slots, one pack each. The risk is slots that don't sell.
+- **Attribute / type / archetype break:** spots like DARK or Dragon. You open everything even if a spot doesn't
+  sell, so unsold spots cost you.
+- **Giveaways:** the prize plus the shipping label (Whatnot charges no fee, but you pay the label, unless the
+  winner also bought and it ships in their package).
+- **Pack battles** and **hit-or-refund** offers are greyed out: Whatnot's rules don't allow them.
+
+## What a "hit" is
+Pick **Ultra and up**, **Secret and up**, or **Chase only** (Starlight, Collector's, Quarter Century, Platinum,
+Ultimate), or tick rarities yourself. Pull rates come from Konami where it publishes them (Rarity Collection) and
+from box-opening counts otherwise (core sets: about 2 Secrets a box, Starlight about 1 per 3 boxes). Settings shows
+each rate's source and whether it's official. If a set has no rate, type your own.
+
+## Things to check once in Seller Hub
+1. Two orders from the same buyer in one show: does each show its own $0.30? (YGOMath assumes yes; switch it in
+   Settings if not.)
+2. Your commission tier on the Seller Hub home page (8% until $15,000 of sales in 4 weeks).
+3. What a past giveaway's label cost you.

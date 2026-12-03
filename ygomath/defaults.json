@@ -1,0 +1,142 @@
+{
+  "read_on": "2026-12-02",
+  "notes": "Defaults for YGOMath's maths module (ygomath/calc.py). Money in whole cents, rates in basis points (800 = 8%). Every fee names the page it came from and the day it was read. 'confirmed' false means the number is the user's own choice or an estimate, not a figure Whatnot states.",
+  "fees": {
+    "commission_bps": {
+      "value": 800, "label": "Commission", "help": "Whatnot's cut of the item price (Trading Card Games, standard tier). Not charged on shipping or tax.",
+      "source": "https://help.whatnot.com/hc/en-us/articles/4847069165965-Whatnot-seller-fees", "read_on": "2026-12-02", "confirmed": true
+    },
+    "commission_cap_cents": {
+      "value": 150000, "label": "No commission above (per order)", "help": "Whatnot charges 0% commission on the part of one order above this amount (a limited-time offer). 0 = no cap.",
+      "source": "https://help.whatnot.com/hc/en-us/articles/27912945518733-Reduced-Commission-on-High-Value-Orders", "read_on": "2026-12-02", "confirmed": true
+    },
+    "processing_bps": {
+      "value": 290, "label": "Payment processing", "help": "Charged on everything the buyer paid: item, buyer-paid shipping and sales tax.",
+      "source": "https://help.whatnot.com/hc/en-us/articles/4847069165965-Whatnot-seller-fees", "read_on": "2026-12-02", "confirmed": true
+    },
+    "processing_fixed_cents": {
+      "value": 30, "label": "Processing fixed fee", "help": "The flat part of payment processing, charged per order.",
+      "source": "https://www.whatnot.com/seller/fees", "read_on": "2026-12-02", "confirmed": true
+    },
+    "fixed_fee_mode": {
+      "value": "per_order", "label": "Fixed fee charged", "help": "per_order: every pack won pays its own $0.30 (what Whatnot's pages say). per_buyer: once per buyer per show (one blog claims this; check two orders from one buyer in Seller Hub).",
+      "choices": ["per_order", "per_buyer"],
+      "source": "https://help.whatnot.com/hc/en-us/articles/36772664621837-Seller-Weekly-Orders-Report", "read_on": "2026-12-02", "confirmed": false
+    },
+    "fee_tax_bps": {
+      "value": 660, "label": "Sales tax on the processing fee", "help": "Texas sellers pay sales tax on Whatnot's processing fee: the local rate x 0.8 (Houston 8.25% -> 6.6%).",
+      "source": "https://help.whatnot.com/hc/en-us/articles/32083195713421-Taxes-on-Whatnot-commissions-and-fees", "read_on": "2026-12-02", "confirmed": true
+    },
+    "buyer_tax_bps": {
+      "value": 825, "label": "Buyer's sales tax", "help": "The buyer's tax on item + shipping. You never receive it, but processing is charged on it, so it moves the fee by cents. 8.25% is the Houston rate, used as a stand-in for every buyer.",
+      "source": "https://help.whatnot.com/hc/en-us/articles/4847069165965-Whatnot-seller-fees", "read_on": "2026-12-02", "confirmed": false
+    },
+    "buyer_shipping_cents": {
+      "value": 447, "label": "Shipping the buyer pays (first purchase)", "help": "Ground Advantage under 4 oz, paid by the buyer on their first purchase of the show. Processing is charged on it.",
+      "source": "https://help.whatnot.com/hc/en-us/articles/46768886074765-Shipping-for-sellers-in-the-US", "read_on": "2026-12-02", "confirmed": true
+    },
+    "seller_shipping_cents": {
+      "value": 0, "label": "Shipping you pay per shipment", "help": "0 when the buyer pays shipping. Fill it in for free-shipping shows.",
+      "source": "https://help.whatnot.com/hc/en-us/articles/46768886074765-Shipping-for-sellers-in-the-US", "read_on": "2026-12-02", "confirmed": false
+    },
+    "supplies_cents": {
+      "value": 0, "label": "Supplies per shipment", "help": "Your own cost per shipment: top loader, sleeve, envelope, tape.",
+      "source": "", "read_on": "2026-12-02", "confirmed": false
+    },
+    "giveaway_label_cents": {
+      "value": 447, "label": "Label for a giveaway that ships alone", "help": "The seller pays the label on giveaways. $4.47 is the Ground Advantage price; the exact giveaway label charge is not confirmed (check one in your Ledger).",
+      "source": "https://help.whatnot.com/hc/en-us/articles/11329417780365-About-giveaways-on-Whatnot", "read_on": "2026-12-02", "confirmed": false
+    },
+    "cancel_fee_bps": {
+      "value": 300, "label": "Cancellation fee (percent)", "help": "A seller-caused cancellation costs 3% of the order or the minimum below, whichever is higher. Used when a break is cancelled for unsold slots.",
+      "source": "https://help.whatnot.com/hc/en-us/articles/360061603971-Cancel-an-order-before-you-ship", "read_on": "2026-12-02", "confirmed": true
+    },
+    "cancel_fee_min_cents": {
+      "value": 300, "label": "Cancellation fee (minimum)", "help": "The $3 minimum for a seller-caused cancellation (Whatnot waives the first one; the app does not).",
+      "source": "https://help.whatnot.com/hc/en-us/articles/360061603971-Cancel-an-order-before-you-ship", "read_on": "2026-12-02", "confirmed": true
+    },
+    "checked_on": {
+      "value": "2026-12-02", "label": "Fees last checked", "help": "The day these rates were last compared with Whatnot's pages.",
+      "source": "", "read_on": "2026-12-02", "confirmed": true
+    },
+    "fee_check_days": {
+      "value": 30, "label": "Remind me to re-check fees after (days)", "help": "A warning shows once the rates are older than this.",
+      "source": "", "read_on": "2026-12-02", "confirmed": true
+    }
+  },
+  "price_guess": {
+    "low_bps": 10000,
+    "typical_bps": 13000,
+    "high_bps": 15000,
+    "of": "box market price / packs per box (the maths module falls back to your cost per pack when it is given no market price)",
+    "label": "Starting guess from sports and Pokemon break guides, not Yu-Gi-Oh data. Replace it with your own Whatnot history.",
+    "sources": [
+      "https://pregradecards.com/blog/how-to-buy-cards-whatnot-2026-live-breaks-avoid-scams",
+      "https://grand-screen.com/tools/break-slot-value-calculator/"
+    ],
+    "read_on": "2026-12-02",
+    "confirmed": false
+  },
+  "hit_tiers": [
+    {
+      "id": "ultra_up",
+      "name": "Ultra and up",
+      "help": "Ultra, Secret, Overframe, Starlight and rarer. What the stream's hit counter counts.",
+      "rarities": [
+        "Ultra Rare",
+        "Secret Rare",
+        "Extended Art (Overframe) Ultra Rare",
+        "Extended Art Ultra Rare",
+        "Starlight Rare",
+        "Starlight Overframe",
+        "Collector's Rare",
+        "Quarter Century Secret Rare",
+        "Prismatic Secret Rare",
+        "Secret Rare (bonus cards)",
+        "Variant art card (Ultra Rare or Starlight Rare)",
+        "Luxury Secret Rare (Platinum Secret Rare or Quarter Century Secret Rare, nostalgia pool)",
+        "Grand Master Rare (serial-numbered 001-100)"
+      ]
+    },
+    {
+      "id": "secret_up",
+      "name": "Secret and up",
+      "help": "Secret, Starlight and rarer. Ultras don't count.",
+      "rarities": [
+        "Secret Rare",
+        "Starlight Rare",
+        "Starlight Overframe",
+        "Collector's Rare",
+        "Quarter Century Secret Rare",
+        "Prismatic Secret Rare",
+        "Secret Rare (bonus cards)",
+        "Luxury Secret Rare (Platinum Secret Rare or Quarter Century Secret Rare, nostalgia pool)",
+        "Grand Master Rare (serial-numbered 001-100)"
+      ]
+    },
+    {
+      "id": "chase",
+      "name": "Chase only",
+      "help": "Starlight, Collector's, Quarter Century Secret, Platinum Secret, Ultimate. In Rarity Collection sets: the upgraded slots.",
+      "rarities": [
+        "Starlight Rare",
+        "Starlight Overframe",
+        "Collector's Rare",
+        "Quarter Century Secret Rare",
+        "Nostalgia-pool card as Quarter Century Secret Rare",
+        "Secret-slot upgrade (Platinum Secret Rare or Starlight Rare)",
+        "Secret-slot upgrade (Platinum Secret Rare or Quarter Century Secret Rare)",
+        "Ultra-slot upgrade (Prismatic Ultimate Rare or Prismatic Collector's Rare)",
+        "Ultra-slot upgrade (Prismatic Collector's Rare or Prismatic Ultimate Rare)",
+        "Ultra-slot upgrade (Ultimate Rare or Collector's Rare)",
+        "Grand Master Rare (serial-numbered 001-100)"
+      ]
+    }
+  ],
+  "sim": {
+    "runs": 10000,
+    "seed": 20261202,
+    "break_even_runs": 2000,
+    "histogram_bins": 20
+  }
+}
