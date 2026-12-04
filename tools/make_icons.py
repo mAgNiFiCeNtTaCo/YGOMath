@@ -179,7 +179,9 @@ def from_art(src):
         big.resize((n, n), Image.LANCZOS).save(BRAND / ("icon-%d.png" % n), optimize=True)
     art_icon(src, 512, frame=False).save(BRAND / "icon-maskable.png", optimize=True)   # Android cuts its own shape
     ico = rounded(big.resize((256, 256), Image.LANCZOS))
-    ico.save(BRAND / "ygomath.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    # plain bitmaps, not PNG inside the .ico: parts of Windows draw small PNG frames wrong or not at all
+    ico.save(BRAND / "ygomath.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+             bitmap_format="bmp")
     shutil.copyfile(BRAND / "ygomath.ico", ROOT / "data" / "ygomath.ico")
     shutil.copyfile(src, BRAND / ("source" + src.suffix.lower()))
     print("Wrote the app icons from %s into %s (not committed)." % (src.name, BRAND))

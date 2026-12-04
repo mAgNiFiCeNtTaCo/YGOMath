@@ -6,12 +6,15 @@
 
 The shortcut runs  pythonw launch.pyw  from this project folder: no black window, the server starts in the
 background and the page opens in the browser. A second Start menu shortcut, "Stop YGOMath", turns it off.
-The icon is drawn here in plain Python and saved as data\\ygomath.ico.
+The icon (the owner's card-art icon from data\\brand, else a gold Y drawn here) is saved as
+data\\ygomath-<fingerprint>.ico: a new picture gets a new file name, because Windows keeps showing the picture
+it remembers for a file name it has seen before (Pot of Greed stayed the old Y on the Desktop, 2026-12-04).
 
 Pattern: Yugioh_NewsBot's tools\\install.py and tools\\make_shortcut.py. Unlike the News Bot nothing runs on a
 schedule, so the code is not copied to a per-user install folder: the shortcut points at this folder.
 """
 import argparse
+import hashlib
 import os
 import struct
 import subprocess
@@ -21,7 +24,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "YGOMath"
 STOP_NAME = "Stop YGOMath"
-ICON = ROOT / "data" / "ygomath.ico"
+DATA = ROOT / "data"
+ICON = DATA / "ygomath.ico"            # older name, removed when the shortcuts are made again
 
 # One PowerShell script for every job. Paths arrive in environment variables, never pasted into the script text.
 PS = r"""
@@ -92,8 +96,28 @@ def icon_bytes(size: int = 48) -> bytes:
     return struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", size, size, 0, 0, 1, 32, len(image), 22) + image
 
 
-def powershell(job: str) -> dict:
-    env = dict(os.environ, YGO_JOB=job, YGO_NAME=NAME, YGO_STOP=STOP_NAME, YGO_ROOT=str(ROOT), YGO_ICON=str(ICON),
+def icon_files():
+    return sorted(DATA.glob("ygomath*.ico"))
+
+
+def save_icon() -> Path:
+    """The icon file the shortcuts use, named after its picture; older icon files go."""
+    brand = DATA / "brand" / "ygomath.ico"      # made by tools/make_icons.py --art
+    data = brand.read_bytes() if brand.is_file() else icon_bytes()
+    path = DATA / ("ygomath-%s.ico" % hashlib.sha256(data).hexdigest()[:8])
+    DATA.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    for old in icon_files():
+        if old != path:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    return path
+
+
+def powershell(job: str, icon: Path = ICON) -> dict:
+    env = dict(os.environ, YGO_JOB=job, YGO_NAME=NAME, YGO_STOP=STOP_NAME, YGO_ROOT=str(ROOT), YGO_ICON=str(icon),
                YGO_PYTHONW=str(pythonw()))
     exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
     r = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-Command", PS], env=env, capture_output=True, text=True,
@@ -120,18 +144,16 @@ def main(argv=None) -> int:
         return 0 if found.get("desktop") and found.get("start_menu") else 1
     if a.remove:
         report(powershell("remove"))
-        try:
-            ICON.unlink()
-        except OSError:
-            pass
+        for old in icon_files():
+            try:
+                old.unlink()
+            except OSError:
+                pass
         print("Removed. Your batches, sessions and prices in the data folder are kept.")
         return 0
     if not (ROOT / "launch.pyw").exists():
         raise SystemExit("launch.pyw is missing from %s." % ROOT)
-    ICON.parent.mkdir(parents=True, exist_ok=True)
-    brand = ROOT / "data" / "brand" / "ygomath.ico"      # made by tools/make_icons.py --art
-    ICON.write_bytes(brand.read_bytes() if brand.is_file() else icon_bytes())
-    found = powershell("make")
+    found = powershell("make", save_icon())
     report(found)
     if not (found.get("desktop") and found.get("start_menu")):
         print("Something is missing: run this again, or tell Claude what the line above says.")
