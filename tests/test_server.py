@@ -647,6 +647,32 @@ class StandInTests(ServerCase):
         self.assertEqual((len(allsets["sets"]), allsets["checked"]), (21, "2026-12-02"))
 
 
+class CaseRateTests(ServerCase):
+    """GET / PUT /api/case-rates/<set>: the hits per case the rip-and-sell-singles format uses."""
+    CALC = real_calc
+    PORT, PHONE_PORT = REAL_PC, 0
+
+    def test_own_rows_are_saved_checked_and_reset(self):
+        start = self.ok("GET", "/api/case-rates/GLVI")
+        self.assertEqual((start["code"], start["own"], start["packs_per_case"]), ("GLVI", False, 288))
+        rows = [{"rarities": ["Starlight Rare", "Collector's Rare"], "per": "case", "min": 6, "max": 7}]
+        got = self.ok("PUT", "/api/case-rates/GLVI", {"rows": rows})
+        self.assertTrue(got["own"])
+        self.assertEqual(self.ok("GET", "/api/pullrates/GLVI")["overridden"], False)   # Konami's rates untouched
+        self.refused("PUT", "/api/case-rates/GLVI", {"rows": [dict(rows[0], min=8)]})
+        self.refused("PUT", "/api/case-rates/GLVI", {"rows": rows + [{"rarities": ["Starlight Rare"], "min": 1, "max": 1}]})
+        self.refused("PUT", "/api/case-rates/GLVI", {"rows": [dict(rows[0], per="pack")]})
+        self.refused("PUT", "/api/case-rates/GLVI", {"rows": rows, "extra": 1})
+        self.assertTrue(self.ok("GET", "/api/case-rates/GLVI")["own"])                  # refusals changed nothing
+        self.assertFalse(self.ok("PUT", "/api/case-rates/GLVI", {"reset": True})["own"])
+        self.assertEqual(self.pc("GET", "/api/case-rates/NOPE1")[0], 404)
+
+    def test_plan_without_card_prices_says_what_to_do(self):
+        b = self.new_batch()
+        err = self.refused("POST", "/api/plan", {"batch_id": b["id"], "format": "rip_singles", "params": {}})
+        self.assertIn("Update prices", err)
+
+
 class BrandIconTests(ServerCase):
     """Icons made from card art (tools/make_icons.py --art) live in <data>/brand and replace the committed ones."""
 

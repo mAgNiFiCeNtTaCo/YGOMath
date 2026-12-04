@@ -8,8 +8,10 @@ Run on 2026-12-03, Python 3.14.10, Windows 11, no internet: `python -m unittest 
 | `tests/test_server.py` | 55 | all pass (14 s) | every API endpoint over real HTTP, the phone PIN login (https host and origin only, Secure cookie), tailscale serve status, own icons from data/brand, fee snapshots, CSV, plain-words errors |
 | `tests/test_db.py` | 26 | all pass | database, safe second start, sessions and events |
 | `tests/test_prices.py` | 36 | all pass | TCGCSV and News Bot price reading from saved files, offline fallback with dates, typed prices |
+| `tests/test_singles.py` | 10 | all pass | rip and sell singles: hits-per-case table, exact profit and break-even share, ranges per case, part of a case, foil slot rest, bulk, unsold cards, refusals |
+| `tests/test_portable.py` | 3 | all pass | the download zip: layout, nothing private inside, builder's user folder found |
 | `tests/test_art.py` | 23 | all pass | card art: set lookup, chase ranking, saved pictures, refresh, back-off, safe file names, allowed hosts |
-| **Total** | **215** | **all pass** (2026-12-03 evening) | |
+| **Total** | **230** | **all pass** (2026-12-03 night) | |
 
 End to end: `python tests\e2e_check.py` starts the real server on a test port with a throwaway data folder,
 adds a box, plans every format, compares, runs a live session (sales, a hit, a giveaway, a refund of a first

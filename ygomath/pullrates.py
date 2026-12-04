@@ -13,7 +13,9 @@ import re
 from . import db, paths
 
 CODE_RE = re.compile(r"[A-Z0-9][A-Z0-9-]{1,15}")
-OVERRIDE_KEYS = {"rarities", "packs_per_box", "cards_per_pack", "boxes_per_case", "name", "product", "notes", "reset"}
+OVERRIDE_KEYS = {"rarities", "packs_per_box", "cards_per_pack", "boxes_per_case", "name", "product", "notes", "reset",
+                 "case_hits"}
+CASE_HIT_KEYS = {"rarities", "per", "min", "max"}
 RARITY_KEYS = {"rarity", "per_pack", "per_box", "text", "source", "confirmed"}
 OWN_SOURCE = "Your own entry"
 
@@ -67,7 +69,7 @@ def all_sets(con) -> list:
         if o:
             e.update({k: v for k, v in o.items() if k in OVERRIDE_KEYS and k != "reset"})
             e["override_updated"] = o.get("_updated")
-        out.append(_finish(e, bool(o)))
+        out.append(_finish(e, bool(o and set(o) - {"case_hits", "_updated"})))     # hits per case alone: still Konami's rates
         seen.add(s["code"])
     for code in sorted(set(overrides) - seen):
         o = overrides[code]
@@ -160,7 +162,61 @@ def clean_override(body) -> dict:
                           "source": _text(r.get("source"), "The source", 400) or OWN_SOURCE,
                           "confirmed": confirmed})
         out["rarities"] = clean
+    if "case_hits" in body:
+        out["case_hits"] = clean_case_hits(body["case_hits"])
     return out
+
+
+def clean_case_hits(rows) -> list:
+    """The owner's hits per case for the singles format: [{"rarities": [names], "per": "case"|"box", "min", "max"}]."""
+    if not isinstance(rows, list) or len(rows) > 30:
+        raise BadRates("Send the hits per case as a list (30 rows at most).")
+    out, seen = [], set()
+    for r in rows:
+        if not isinstance(r, dict):
+            raise BadRates("Each row of hits per case must be an object.")
+        extra = set(r) - CASE_HIT_KEYS
+        if extra:
+            raise BadRates("Unknown field in hits per case: %s." % sorted(extra)[0])
+        names = r.get("rarities")
+        if not isinstance(names, list) or not 1 <= len(names) <= 8:
+            raise BadRates("Each row needs 1 to 8 rarities.")
+        clean_names = []
+        for n in names:
+            n = _text(n, "A rarity name", 100)
+            if not n:
+                raise BadRates("A rarity name can't be empty.")
+            if n.casefold() in seen:
+                raise BadRates('"%s" is in two rows. Each rarity can be in one row.' % n)
+            seen.add(n.casefold())
+            clean_names.append(n)
+        per = r.get("per", "case")
+        if per not in ("case", "box"):
+            raise BadRates("Per must be case or box.")
+        lo = _count(r.get("min"), "The lowest number", 0, 100000, allow_none=False)
+        hi = _count(r.get("max"), "The highest number", 0, 100000, allow_none=False)
+        if lo > hi:
+            raise BadRates("The lowest number can't be more than the highest (%s)." % " + ".join(clean_names))
+        out.append({"rarities": clean_names, "per": per, "min": lo, "max": hi})
+    return out
+
+
+def save_case_hits(con, code, rows):
+    """Store the owner's hits per case for a known set; an empty list (or None) goes back to the research rates."""
+    code = clean_code(code)
+    if not code or entry(con, code) is None:
+        raise BadRates("That set isn't in YGOMath's list.")
+    old = db.get_overrides(con).get(code, {})
+    old.pop("_updated", None)
+    if rows:
+        old["case_hits"] = clean_case_hits(rows)
+    else:
+        old.pop("case_hits", None)
+    if old:
+        db.set_override(con, code, old)
+    else:
+        db.delete_override(con, code)
+    return entry(con, code)
 
 
 def save_override(con, code, body):

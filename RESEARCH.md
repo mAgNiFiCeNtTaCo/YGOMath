@@ -68,6 +68,12 @@ limits (quotes in `research/fees_formats.md`, Part B).
 | Giveaways | Free entry; Whatnot picks a winner | Prize cost + label (about $4.47 if it ships alone; little or nothing extra if the winner also bought) + supplies | Allowed. No purchase may be required; no wheels |
 | Surprise Sets | A seller-made pool handed out at random | — | Allowed only with the Surprise Sets format, a full checklist, and no floor/ceiling talk |
 
+Rip and sell singles (added 2026-12-03): no rule names it; opening your own product and selling the cards as
+singles is ordinary selling on Whatnot. The default sale share of 70 / 85 / 100% of TCGplayer market is **not
+confirmed**: no public data on what Yu-Gi-Oh singles sell for on Whatnot was found; the owner replaces it with
+their own. Hits per case that change from case to case (for example Glorious Victors Starlight + Collector's Rare,
+6 to 7 per case, the owner's figure of 2026-12-03, not confirmed by Konami) are entered by the owner per set.
+
 ## 3. Pull rates
 
 Konami **publishes no odds for core booster sets**. Official odds exist only for the Rarity Collection /

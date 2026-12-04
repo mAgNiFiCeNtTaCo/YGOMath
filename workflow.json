@@ -3,6 +3,32 @@
  "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
  "runs": [
   {
+   "title": "Rip and sell singles, Windows download 1.1.0",
+   "date": "2026-12-03",
+   "summary": "One session added the rip-and-sell-singles format with per-set hits per case, then a Windows zip with python.org's signed Python, tested unpacked.",
+   "stages": [
+    {
+     "name": "Build",
+     "kind": "solo",
+     "sessions": [
+      {
+       "id": "478f7494",
+       "role": "Builder",
+       "start": "2026-12-03T19:05",
+       "end": "2026-12-03T21:00",
+       "did": "rip_singles + case_table + Hits per case editor, build_portable.py zip 1.1.0; 230 tests",
+       "outcome": "done",
+       "files": 22
+      }
+     ]
+    }
+   ],
+   "lessons": [
+    "Path.write_text on Windows writes CRLF: patch LF files as bytes.",
+    "A zip with python.org's signed embeddable Python is the download that doesn't get flagged; an unsigned .exe does."
+   ]
+  },
+  {
    "title": "Home-screen app, card art, theme, Pot of Greed icon",
    "date": "2026-12-03",
    "summary": "One session (with one in-process helper for the art module) turned the page into a home-screen app over Tailscale https, added real card art and a Yu-Gi-Oh theme, and made the app icon from Pot of Greed's card art.",

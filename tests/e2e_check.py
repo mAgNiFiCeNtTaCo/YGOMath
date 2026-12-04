@@ -84,6 +84,21 @@ def main():
         # a typed market price so the starting guess has a market basis (no internet in this check)
         st, body = call("PUT", "/api/prices/manual", {"set_code": "BETB", "kind": "box", "market_cents": 5021})
         check("manual box price saved", st == 200, body)
+        # a few single-card prices, as Update prices would save them, so Rip and sell singles has cards to value
+        sys.path.insert(0, str(ROOT))
+        from ygomath import db as ydb
+        con = ydb.connect(data)
+        with ydb.tx(con):
+            for num, name, rarity, cents in (("BETB-EN001", "Chase", "Starlight Rare", 9000),
+                                             ("BETB-EN002", "Big", "Secret Rare", 2000),
+                                             ("BETB-EN003", "Mid", "Ultra Rare", 400),
+                                             ("BETB-EN004", "Foil", "Super Rare", 60),
+                                             ("BETB-EN005", "Bulk", "Common", 10)):
+                ydb.put_price(con, {"set_code": "BETB", "source": "tcgcsv", "kind": "single", "name": name,
+                                    "sub_type": "1st Edition", "number": num, "rarity": rarity, "market_cents": cents})
+        con.close()
+        st, rates = call("GET", "/api/case-rates/BETB")
+        check("hits per case table", st == 200 and len(rates.get("rows", [])) >= 3, rates)
 
         st, batch = call("POST", "/api/batches", {"name": "Beyond the Brave", "set_code": "BETB", "kind": "box",
                                                    "quantity": 1, "packs_per_unit": 24,

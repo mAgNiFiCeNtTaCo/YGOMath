@@ -133,6 +133,18 @@ source URL),"summary","params":[{"key","label","help","type":"cents|int|bps|choi
 - The product cost counted is the cost of the packs used (opened, sold, given away or refunded); kept/unsold
   packs are not a cost of this rip and are reported in stats.
 
+Rip and sell singles (`rip_singles`, added 2026-12-03): the packs are opened and every card valued at its market
+price (pull entry key `singles`: the set's card prices, which the server adds). `case_table(entry)` gives the counts
+per rarity: the owner's `case_hits` rows first (`{"rarities": [...], "per": "case"|"box", "min", "max"}`, a uniform
+whole number in between per case or box, part of a unit by binomial thinning), then research rows whose rarity name
+matches a priced rarity (whole per_box -> fixed per box; fractional per_box or per_pack -> chance per pack), then
+in sets with a foil slot the Super Rares as the rest of it. Priced rarities with none are listed as `unknown` and
+count as none (warning). Each pulled card is a uniform pick among the priced cards of its row; a card whose typical
+sale (market x sell_typical_bps) is under `min_single_cents` goes to bulk (`bulk_cents` each, kept value); the
+rest sell at market x a triangular share (sell_low/typical/high_bps), each an order under the usual fee rules.
+`break_even` = `{"price_cents": null, "unit": "share of market", "market_share_bps", "note"}`: the lowest typical
+share at which the first 2,000 shows' mean profit is >= 0.
+
 `compare(batch, fees, pull_entry, params_by_format, runs, seed) -> {"results":[...], "best_expected": id,
 "lowest_risk": id}`; lowest risk = smallest p_loss, ties broken by highest p10.
 
@@ -207,4 +219,9 @@ purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4
 ## Added 2026-12-03 (evening)
 - Phone: `tailscale serve --https=5481` forwards to a listener on 127.0.0.1:5481; only the MagicDNS host and its https origin are accepted, cookies are Secure.
 - `GET /api/art/<set>` -> `{code, state, set_name, set_image, cards: [{name, rarity, market_cents, img, id, number}], fetched_at, note}`; `GET /art/<name>.jpg` serves a saved picture (both behind the PIN on the phone).
+- `GET /api/case-rates/<set>` -> `{code, name, packs_per_box, boxes_per_case, packs_per_case, rows: [{rarities, per,
+  min, max | chance | rest_of_foil, source, confirmed, cards_priced, top_cents, average_cents}], unknown,
+  priced_rarities, own, prices: {source, taken_at, count, presale}}`; `PUT` with `{"rows": [...]}` or
+  `{"reset": true}` stores the owner's rows (`case_hits` in the set's pull override; Konami's rates stay as they
+  are).
 - Icons `/icon-180.png` `/icon-192.png` `/icon-512.png` `/icon-maskable.png` come from `<data>/brand/` when present, else `web/`.

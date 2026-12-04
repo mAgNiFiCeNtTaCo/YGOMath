@@ -55,6 +55,20 @@ On **Live**, start a session from your plan, then:
 - **Pack break (slots):** the box sold as numbered slots, one pack each. The risk is slots that don't sell.
 - **Attribute / type / archetype break:** spots like DARK or Dragon. You open everything even if a spot doesn't
   sell, so unsold spots cost you.
+- **Rip and sell singles:** you open the packs (a box, a case, or any number) and sell the cards one by one on
+  Whatnot at a share of their TCGplayer market price. Cards cheaper than your cutoff go to bulk. Use it with
+  **Compare** to see whether ripping beats selling the packs. It needs two things:
+  - **Card prices:** press **Update prices** on the Settings tab first. Right after a release these are
+    pre-release prices, which often drop: update them again a few weeks later.
+  - **Hits per case:** the card that appears on Plan when you pick this format. It starts from the pull-rate
+    research; add your own rows for what isn't known. A number that changes from case to case gets a lowest and a
+    highest (for example **Starlight Rare + Collector's Rare, 6 to 7 per case**: tick both rarities in **Add a
+    row**, so they share one count). Every simulated show picks a number in between. Rarities still marked
+    "no pull rate yet" count as none, so the result is too low until you add them. Press **Save hits per case**;
+    the phone and the PC share them.
+  The break-even here is a share of market: "singles must sell for 90% of market" means at less than that, the
+  average show loses money. The sale share (70 / 85 / 100% of market) is a starting guess: change it to what your
+  singles really go for.
 - **Giveaways:** the prize plus the shipping label (Whatnot charges no fee, but you pay the label, unless the
   winner also bought and it ships in their package).
 - **Pack battles** and **hit-or-refund** offers are greyed out: Whatnot's rules don't allow them.

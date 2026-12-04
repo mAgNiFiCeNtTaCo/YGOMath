@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import re
 from collections import Counter
 from dataclasses import dataclass, field, fields, asdict
 from pathlib import Path
@@ -787,6 +788,28 @@ def _formats():
              _p("unsold_value_cents", "Value of an unsold spot's cards", "You keep the cards of a spot "
                 "nobody bought. What they are worth to you, per spot.", "cents", 0, 0, MAX_CENTS),
              per_buyer("spots_per_buyer", "Spots"),
+             *_extras()]},
+        {"id": "rip_singles", "name": "Rip and sell singles", "allowed": True,
+         "summary": "You open the packs yourself and sell the good cards one by one at a share of their market "
+                    "price; cheap cards go to bulk. Uses the set's hits per case.",
+         "unit": "per card",
+         "params": [
+             _p("packs", "Packs to open", "Packs from this batch you open. Leave empty for all of them (a "
+                "12-box case of 24-pack boxes is 288 packs).", "int", None, 1, MAX_PACKS),
+             _p("sell_low_bps", "Low sale price (share of market)", "A slow sale: what a single goes for compared "
+                "with its TCGplayer market price. 70 / 85 / 100% is a starting guess, not Yu-Gi-Oh data: change "
+                "it to what your singles really sell for.", "bps", 7000, 0, 10000),
+             _p("sell_typical_bps", "Typical sale price (share of market)", "What a single usually goes for "
+                "compared with its market price.", "bps", 8500, 0, 10000),
+             _p("sell_high_bps", "High sale price (share of market)", "A good sale: the most a single goes for "
+                "compared with its market price.", "bps", 10000, 0, 10000),
+             _p("min_single_cents", "Cheapest card you sell on its own", "A card whose typical sale price is "
+                "below this goes to bulk instead of being listed.", "cents", 100, 0, MAX_CENTS),
+             _p("bulk_cents", "What a bulk card is worth to you", "Per card. Counted as value you keep, not as a "
+                "Whatnot sale. 0 if you don't sell bulk.", "cents", 0, 0, 10000),
+             _p("sell_through_bps", "Singles that sell", "Share of the listed singles that sell. An unsold card "
+                "stays yours, counted at the low share of its market price.", "bps", 10000, 0, 10000),
+             per_buyer("cards_per_buyer", "Cards"),
              *_extras()]},
         {"id": "giveaway_plan", "name": "Giveaways", "allowed": True,
          "summary": "What a number of giveaways costs you: prize, label and supplies. Whatnot charges no "
@@ -1704,6 +1727,298 @@ def _prep_rtyh_pack(out, ctx, f, pull_entry, warnings):
             "what": f"{stock:,} pack{'s' if stock != 1 else ''}", "price_words": f"{fmt_money(typ)} a pack"}
 
 
+# --------------------------------------------------------------------------- rip and sell singles
+
+DEFAULT_BOXES_PER_CASE = 12      # most Yu-Gi-Oh! booster cases (research/pull_rates.md); used only when a set has none
+BASE_RARITIES = {"common", "rare", "short print", "super short print"}     # the non-foil slots
+_EDITION = re.compile(r"\s*\((1st edition|unlimited|limited|1st)[^)]*\)\s*$", re.I)
+
+
+def _base_rarity(rarity):
+    """'Starlight Rare (1st Edition)' -> 'Starlight Rare'."""
+    return _EDITION.sub("", str(rarity or "")).strip()
+
+
+def _priced_cards(singles):
+    """{rarity casefold: {"rarity": name, "cards": [(market_cents, card name)]}}: one row per card number,
+    the 1st Edition price when both are listed (booster boxes are 1st Edition)."""
+    best = {}
+    for r in singles or []:
+        if not isinstance(r, dict):
+            continue
+        m = r.get("market_cents")
+        if not isinstance(m, int) or isinstance(m, bool) or m < 1:
+            continue
+        base = _base_rarity(r.get("rarity"))
+        if not base:
+            continue
+        first = "1st" in str(r.get("rarity")).lower()
+        key = (base.casefold(), str(r.get("number") or r.get("name") or ""))
+        old = best.get(key)
+        if old is None or (first and not old[3]):
+            best[key] = (min(m, MAX_CENTS), str(r.get("name") or ""), base, first)
+    out = {}
+    for (k, _num), (m, name, base, _first) in best.items():
+        out.setdefault(k, {"rarity": base, "cards": []})["cards"].append((m, name))
+    for v in out.values():
+        v["cards"].sort(reverse=True)
+    return out
+
+
+def _whole_or_none(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 1 else None
+
+
+def _rate_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
+
+
+def case_table(entry):
+    """How many cards of each rarity a case gives, as the singles format uses it.
+
+    entry: a pull-rate entry plus "singles" (prices of the set's cards, any order) and "case_hits" (the owner's own
+    rows: {"rarities": [names], "per": "case" | "box", "min", "max"}). Only rarities cards are actually priced in
+    count (the research names slots like 'Ultra-slot upgrade (...)', which no card is sold as). The owner's rows
+    come first; a priced rarity with a per-box or per-pack number in the research gets that; in sets with a foil
+    slot ('Foil (Super Rare or better)') whatever isn't a better foil is a Super Rare. Everything else is listed in
+    "unknown" and counts as none.
+    """
+    entry = entry if isinstance(entry, dict) else {}
+    ppb = _whole_or_none(entry.get("packs_per_box"))
+    bpc = _whole_or_none(entry.get("boxes_per_case"))
+    priced = _priced_cards(entry.get("singles"))
+    rows, covered = [], set()
+    for g in entry.get("case_hits") or []:
+        if not isinstance(g, dict):
+            continue
+        names = [str(n) for n in g.get("rarities") or [] if str(n).strip()]
+        if not names:
+            continue
+        rows.append({"rarities": names, "per": "box" if g.get("per") == "box" else "case",
+                     "min": int(g.get("min") or 0), "max": int(g.get("max") or 0), "source": "Your own entry",
+                     "confirmed": False})
+        covered |= {n.casefold() for n in names}
+    foil = None
+    for r in entry.get("rarities") or []:
+        if not isinstance(r, dict):
+            continue
+        k = str(r.get("rarity") or "").casefold()
+        if k.startswith("foil"):
+            foil = r
+            continue
+        if k in covered or k not in priced:
+            continue
+        pb, pp = r.get("per_box"), r.get("per_pack")
+        row = {"rarities": [priced[k]["rarity"]], "source": r.get("source") or "", "confirmed": bool(r.get("confirmed"))}
+        if _rate_number(pb) and ppb and float(pb).is_integer():
+            row.update(per="box", min=int(pb), max=int(pb))
+        elif _rate_number(pb) and ppb:
+            row.update(per="pack", chance=min(1.0, pb / ppb))
+        elif _rate_number(pp) and pp < 1:
+            row.update(per="pack", chance=pp)
+        elif _rate_number(pp) and ppb:
+            row.update(per="box", min=ppb, max=ppb)
+        else:
+            continue
+        rows.append(row)
+        covered.add(k)
+    if (foil is not None and "super rare" in priced and "super rare" not in covered and ppb
+            and _rate_number(foil.get("per_box")) and float(foil["per_box"]).is_integer()):
+        rows.append({"rarities": [priced["super rare"]["rarity"]], "per": "box", "rest_of_foil": int(foil["per_box"]),
+                     "source": foil.get("source") or "", "confirmed": bool(foil.get("confirmed"))})
+        covered.add("super rare")
+    for row in rows:
+        cards = []
+        for n in row["rarities"]:
+            cards.extend(priced.get(n.casefold(), {}).get("cards", []))
+        row["cards"] = sorted(cards, reverse=True)
+        row["foil"] = any(n.casefold() not in BASE_RARITIES for n in row["rarities"])
+    unknown = sorted(v["rarity"] for k, v in priced.items() if k not in covered)
+    return {"packs_per_box": ppb, "boxes_per_case": bpc, "packs_per_case": ppb * bpc if ppb and bpc else None,
+            "rows": rows, "unknown": unknown, "priced_rarities": sorted(v["rarity"] for v in priced.values())}
+
+
+def _row_label(row):
+    return " + ".join(row["rarities"])
+
+
+def _row_words(row):
+    if "chance" in row:
+        return f"{_fmt_pct(row['chance'])} chance per pack"
+    if "rest_of_foil" in row:
+        return f"the rest of the {row['rest_of_foil']} foils per box"
+    span = f"{row['min']}" if row["min"] == row["max"] else f"{row['min']} to {row['max']}"
+    return f"{span} per {row['per']}"
+
+
+def _prep_rip_singles(out, ctx, f, pull_entry, warnings):
+    entry = pull_entry if isinstance(pull_entry, dict) else {}
+    packs = _fill_packs(out, "packs", ctx, ctx["available"], "Packs to open")
+    lo_b, ty_b, hi_b = out["sell_low_bps"], out["sell_typical_bps"], out["sell_high_bps"]
+    if lo_b > ty_b:
+        raise ValidationError("The low share can't be more than the typical share.", "sell_low_bps")
+    if ty_b > hi_b:
+        raise ValidationError("The typical share can't be more than the high share.", "sell_typical_bps")
+    if ty_b < 1:
+        raise ValidationError("The typical share must be more than 0%.", "sell_typical_bps")
+    table = case_table(entry)
+    if not entry.get("singles"):
+        raise ValidationError("No single-card prices are saved for this set yet: press Update prices on the "
+                              "Settings tab first.", "packs")
+    ppb = table["packs_per_box"] or ctx["packs_per_unit"]
+    if not ppb:
+        raise ValidationError("YGOMath doesn't know how many packs are in a box of this set: add it under "
+                              "pull rates.", "packs")
+    ppc = table["packs_per_case"]
+    if not ppc:
+        ppc = ppb * DEFAULT_BOXES_PER_CASE
+        warnings.append(f"Boxes per case aren't known for this set, so a case is taken as "
+                        f"{DEFAULT_BOXES_PER_CASE} boxes ({ppc:,} packs).")
+    rows = [r for r in table["rows"] if r["cards"]]
+    empty = [_row_label(r) for r in table["rows"] if not r["cards"]]
+    if empty:
+        warnings.append("No card prices match " + ", ".join(empty) + ", so those pulls count as worth nothing. "
+                        "Check the rarity names under Hits per case.")
+    if table["unknown"]:
+        warnings.append("No pull rate is known for " + ", ".join(table["unknown"]) + " in this set, so none are "
+                        "counted (the result is lower than it should be). Add them under Hits per case.")
+    if not rows:
+        raise ValidationError("There are no pull rates for this set's priced rarities yet: add them under Hits "
+                              "per case.", "packs")
+    guesses = [_row_label(r) for r in rows if not r["confirmed"] and "you" not in r["source"].lower()]
+    if guesses:
+        warnings.append("Pull rates for " + ", ".join(guesses) + " are community counts or not confirmed by "
+                        "Konami.")
+    if any(r.get("presale") for r in entry.get("singles") or [] if isinstance(r, dict)):
+        warnings.append("Some card prices are pre-release prices. They often drop in the weeks after a set "
+                        "comes out; press Update prices again then.")
+
+    floor, bulk_value = out["min_single_cents"], out["bulk_cents"]
+    for r in rows:      # which cards are worth listing on their own (typical sale price >= floor)
+        r["worth"] = [m for m, _n in r["cards"] if m * ty_b >= floor * 10000]
+    frac = _drawer(lo_b, ty_b, hi_b)
+    st = out["sell_through_bps"] / 10000
+    per_buyer, refund_p = out["cards_per_buyer"], out["refund_bps"] / 10000
+    give = _Giveaways(out, ctx, f)
+    cpp, promo = ctx["cpp"], out["promo_cents"]
+    ship_cost, sup_cost = f.seller_shipping_cents, f.supplies_cents
+    foil_rows = [r for r in rows if r["foil"] and "rest_of_foil" not in r]
+    rest_rows = [r for r in rows if "rest_of_foil" in r]
+    plain_rows = [r for r in rows if "rest_of_foil" not in r]
+    be_n = BREAK_EVEN_RUNS
+    acc = {"shows": 0, "sold": 0, "bulk": 0, "unsold": 0, "market": 0.0, "counts": Counter(),
+           "be": [Counter() for _ in range(4)], "be_fixed": 0.0, "be_shows": 0}
+
+    def count(rng, row, n_packs):
+        if "chance" in row:
+            return rng.binomialvariate(n_packs, row["chance"])
+        unit = ppc if row["per"] == "case" else ppb
+        lo, hi = row["min"], row["max"]
+        whole, left = divmod(n_packs, unit)
+        n = whole * lo if hi == lo else sum(rng.randint(lo, hi) for _ in range(whole))
+        if left:
+            n += rng.binomialvariate(lo if hi == lo else rng.randint(lo, hi), left / unit)
+        return n
+
+    def sim(rng):
+        counts = {id(r): count(rng, r, packs) for r in plain_rows}
+        foils_taken = sum(counts[id(r)] for r in foil_rows)
+        for r in rest_rows:
+            total = count(rng, {"per": "box", "min": r["rest_of_foil"], "max": r["rest_of_foil"]}, packs)
+            counts[id(r)] = max(0, total - foils_taken)
+        prices, kept, bulk, unsold, market = [], 0.0, 0, 0, 0
+        rnd, rand = rng.random, rng.randrange
+        for r in rows:
+            n = counts[id(r)]
+            acc["counts"][_row_label(r)] += n
+            if not n:
+                continue
+            worth, cards = r["worth"], r["cards"]
+            k = rng.binomialvariate(n, len(worth) / len(cards)) if len(worth) < len(cards) else n
+            bulk += n - k
+            for _ in range(k):
+                m = worth[rand(len(worth))]
+                market += m
+                if st < 1.0 and rnd() >= st:
+                    unsold += 1
+                    kept += m * lo_b / 10000          # an unsold card stays yours, at the low share of market
+                    continue
+                share = frac(rnd()) if frac else lo_b
+                prices.append(max(1, int(m * share / 10000 + 0.5)))
+        kept += bulk * bulk_value
+        fi, la, rf, rl, s = _split_orders(rng, prices, per_buyer, refund_p)
+        fixed = packs * cpp + s * (ship_cost + sup_cost)
+        g = give.draw(rng)
+        acc["shows"] += 1
+        acc["sold"] += len(prices)
+        acc["bulk"] += bulk
+        acc["unsold"] += unsold
+        acc["market"] += market
+        if acc["be_shows"] < be_n:
+            acc["be_shows"] += 1
+            for c, ps in zip(acc["be"], (fi, la, rf, rl)):
+                if ps:
+                    c.update(ps)
+            acc["be_fixed"] += fixed + g + promo - kept
+        return fi, la, rf, rl, (), packs * cpp, s * ship_cost, s * sup_cost, g, promo, kept, packs
+
+    def stats(runs):
+        st_ = {"packs_opened": packs, "cases_opened": _r(packs / ppc, 2),
+               "singles_sold_mean": _r(acc["sold"] / runs, 1), "bulk_cards_mean": _r(acc["bulk"] / runs, 1),
+               "single_market_value_mean_cents": int(acc["market"] / runs + 0.5)}
+        if st < 1.0:
+            st_["singles_unsold_mean"] = _r(acc["unsold"] / runs, 1)
+        for r in rows:
+            st_["pulled: " + _row_label(r)] = _r(acc["counts"][_row_label(r)] / runs, 2)
+        return st_
+
+    def break_even():
+        """The typical share of market (bps) at which the average of the first shows is not a loss."""
+        n = acc["be_shows"]
+        unit = "share of market"
+        if not n or not (acc["be"][0] or acc["be"][1]):
+            return {"price_cents": None, "market_share_bps": None, "unit": unit,
+                    "note": "Nothing sells with these settings, so there is no break-even."}
+        t = _FeeTables(f)
+        k0, k1 = t.keep
+
+        def profit_at(share_bps):
+            x = share_bps / ty_b
+            total = -acc["be_fixed"]
+            for p, c in acc["be"][0].items():
+                total += c * k1[max(1, int(p * x + 0.5))]
+            for p, c in acc["be"][1].items():
+                total += c * k0[max(1, int(p * x + 0.5))]
+            for p, c in acc["be"][2].items():
+                total -= c * t.refund[1][max(1, int(p * x + 0.5))]
+            for p, c in acc["be"][3].items():
+                total -= c * t.refund[0][max(1, int(p * x + 0.5))]
+            return total / n
+
+        top = 100000                                          # 1000% of market
+        if profit_at(top) < 0:
+            return {"price_cents": None, "market_share_bps": None, "unit": unit,
+                    "note": "Even at 10 times the market price the average show loses money: the cards these "
+                            "packs give are worth less than the packs cost."}
+        lo, hi = 0, top
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if profit_at(mid) >= 0:
+                hi = mid
+            else:
+                lo = mid
+        return {"price_cents": None, "market_share_bps": hi, "unit": unit,
+                "note": f"Your singles must sell for {hi / 100:g}% of their market price on average (typical) "
+                        f"for the average show not to lose money. Found on {n:,} simulated shows; which cards are "
+                        "worth listing stays as set."}
+
+    what = f"{packs:,} pack{'s' if packs != 1 else ''}"
+    if packs % ppc == 0:
+        what = f"{packs // ppc:,} case{'s' if packs // ppc != 1 else ''} ({what})"
+    return {"sim": sim, "stats": stats, "exact": lambda: None, "typical": None, "what": what,
+            "price_words": f"{ty_b / 100:g}% of market a card", "break_even": break_even}
+
+
 _PREP = {
     "single_packs": _prep_single,
     "rtyh_one_price": _prep_rtyh_one,
@@ -1711,6 +2026,7 @@ _PREP = {
     "pack_break": _prep_pack_break,
     "type_break": _prep_type_break,
     "giveaway_plan": _prep_giveaway_plan,
+    "rip_singles": _prep_rip_singles,
 }
 
 
@@ -1778,6 +2094,8 @@ def run_format(format_id, params, batch, fees, pull_entry=None, runs=DEFAULT_RUN
                 f"(low and high prices move with it). Found on {min(BREAK_EVEN_RUNS, runs):,} simulated "
                 "shows.")
     break_even = {"price_cents": be_price, "unit": unit, "note": note}
+    if prep.get("break_even"):              # formats with no single sale price say it their own way
+        break_even = prep["break_even"]()
 
     name = f"{spec['name']}, {prep['what']} of {ctx['name']}"
     if format_id == "single_packs":
@@ -1790,6 +2108,10 @@ def run_format(format_id, params, batch, fees, pull_entry=None, runs=DEFAULT_RUN
                    "This is an estimate.")
     else:
         be_words = f"break-even {fmt_money(be_price)} {unit}" if be_price else "no break-even price"
+        if break_even.get("market_share_bps") is not None:
+            be_words = f"break-even when singles sell for {break_even['market_share_bps'] / 100:g}% of market"
+        elif prep.get("break_even"):
+            be_words = "no break-even"
         summary = (f"{name} at {prep['price_words']}: expected profit {fmt_money(net)} "
                    f"(range {fmt_money(sim['p10_cents'])} to {fmt_money(sim['p90_cents'])}), "
                    f"{_fmt_pct(sim['p_loss'])} chance of a loss, {be_words}. "

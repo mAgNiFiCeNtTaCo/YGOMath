@@ -12,7 +12,8 @@ the iPhone during a stream; History of real against predicted.
 - Look: dark duel-arena theme (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
   booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
   real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
-- Tests: 215 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
+- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.1.0).
+- Tests: 230 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
   pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
   attribute / type / archetype break, giveaways; pack battles and hit-or-refund greyed out (Whatnot's rules).
@@ -20,6 +21,27 @@ the iPhone during a stream; History of real against predicted.
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
+### 2026-12-03 (night): rip and sell singles, Windows download 1.1.0
+- New format **Rip and sell singles** (`rip_singles`): open the packs, value every card at its market price, sell
+  the ones worth listing on Whatnot at a share of market (70 / 85 / 100% starting guess, not confirmed), the rest
+  to bulk. Counts come from `calc.case_table`: the owner's per-set "hits per case" rows (lowest-highest per case or
+  box, rarities can share a row: Glorious Victors Starlight + Collector's Rare 6 to 7 per case, owner's figure,
+  saved), then research rows whose rarity name matches a priced rarity, then the foil slot's rest as Super Rares.
+  Break-even is a share of market. Plan shows a Hits per case editor (`/api/case-rates/<set>`, stored as
+  `case_hits` in the set's pull override; Konami's rates stay as they are). Compare puts it next to single packs.
+- At pre-release prices a Glorious Victors case's cards are worth about $769 at market (about $2.67 a pack),
+  under what the packs sell for; Ultra Rares per box for GLVI are still unknown (owner to add).
+- Windows download: `tools/build_portable.py` -> `dist/YGOMath-1.1.0.zip` (12.7 MB): python.org's embeddable
+  Python 3.14.10 (sha256-checked, signed by the PSF, checked), the app as text files, Start / Stop / shortcuts
+  .cmd files, READ ME FIRST. A zip, not a setup .exe, because unsigned .exe files get flagged (Shipping and
+  Webcam lessons). The build refuses data, tests, notes, compiled files and any file naming this PC's user folder,
+  then tests the unpacked copy with its own Python (all unit tests) and the real launcher on a test port.
+  Defender: no threats. Version 1.0.0 -> 1.1.0.
+- Tests: 230 (`tests/test_singles.py` 10, `tests/test_portable.py` 3, case-rate server tests 2); e2e all checks pass
+  (seeds a few card prices for the singles format). Slop check: 0 hits (AI_SlopAgent reports/2026-12-03-YGOMath-4.md).
+- Fixed on the way: patch scripts using `Path.write_text` turned two LF files into CRLF (restored); a bash heredoc
+  turned a backslash into a control character in README (repaired).
+
 ### 2026-12-03 (evening): home-screen app, card art, Yu-Gi-Oh theme, Pot of Greed icon
 - Owner asked for an app instead of a browser page, "fancy", with Yu-Gi-Oh art. Choices: home-screen app (PWA),
   real card art, full Yu-Gi-Oh theme.

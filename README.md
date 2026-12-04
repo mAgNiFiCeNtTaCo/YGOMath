@@ -1,15 +1,27 @@
 # YGOMath
 
 A rip-profit calculator for selling Yu-Gi-Oh! packs on Whatnot. Enter what the product cost, pick a format
-(single packs, rip til you hit, pack or type breaks, giveaways) and see the expected profit after Whatnot's fees,
+(single packs, rip til you hit, pack or type breaks, ripping and selling the singles, giveaways) and see the expected profit after Whatnot's fees,
 its range, the chance of a loss and the break-even price. Live mode on the phone tracks a real show against the
 estimate; History keeps every show.
 
 How to use it: [HOW_TO_USE.md](HOW_TO_USE.md). Where the fees, pull rates and prices come from:
 [RESEARCH.md](RESEARCH.md).
 
-## Install
-Needs only Python 3.14 (already on this PC). Nothing else is installed.
+## Download (Windows 10 / 11, nothing to install)
+Get `YGOMath-<version>.zip` from the [Releases page](https://github.com/mAgNiFiCeNtTaCo/YGOMath/releases).
+1. Right-click the zip, **Properties**, tick **Unblock**, **OK** (then Windows doesn't ask about each file).
+2. Unzip it somewhere you can write to, like Documents (not Program Files).
+3. Double-click **Start YGOMath**. **Add Desktop and Start menu shortcuts** makes an icon; **Stop YGOMath** stops it.
+
+It's a zip, not a setup program, on purpose: the only programs inside are `python.exe` and `pythonw.exe` from
+python.org's embeddable Python, digitally signed by the Python Software Foundation; YGOMath itself is plain text
+files (.py, .html, .js, .css) you can read. Your data stays in the `data` folder next to it; copy that folder into
+a newer version's folder to update. Built with `python tools\build_portable.py` (builds, checks nothing personal
+is inside, then tests the unpacked copy with its own Python).
+
+## Install (from the source)
+Needs only Python 3.14. Nothing else is installed.
 
 1. Make the shortcuts (Desktop and Start menu "YGOMath", plus "Stop YGOMath"):
    `python tools\install.py`

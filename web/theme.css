@@ -208,3 +208,15 @@ details.more > summary, a { color: #a9c8ff; }
 .btn.hit.r-qcsr { background: linear-gradient(135deg, #ffffff, #d4d7e0 30%, #ffe39a 55%, #d4d7e0 80%, #fff); border-color: #fff; }
 .btn.hit.r-secret { background: linear-gradient(135deg, #eadcff, #bfe6ff 40%, #ffe9b0 75%, #ffd1ef); border-color: #f1e6ff; }
 .btn.hit.r-super { background: linear-gradient(135deg, #f7f9fc, #b8c0cf 50%, #eef1f7); border-color: #fff; }
+
+/* hits per case (rip and sell singles) */
+.case-rows { display: grid; gap: 4px; margin: 8px 0; }
+.case-row { padding: 10px 0; border-top: 1px solid rgba(232, 186, 74, .18); }
+.case-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.case-name { font-size: 16px; }
+.case-edit { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; flex-wrap: wrap; }
+.case-edit input { width: 76px; text-align: center; }
+.case-edit select { width: auto; }
+.case-fixed { display: block; margin: 6px 0 2px; color: #e9dcb8; }
+.warn-line { color: #ffcf6e; }
+.btnrow { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }

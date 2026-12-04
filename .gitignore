@@ -18,3 +18,7 @@ venv/
 specs/shots/
 # logo pictures (fan art and Konami card art): this PC only
 specs/logo/
+
+# portable zip build (tools/build_portable.py)
+build/
+dist/

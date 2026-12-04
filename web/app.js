@@ -495,8 +495,16 @@
     out_of_stock_cost_cents: 'What running out costs, on average', runs_completed_mean: 'Runs finished per show, on average',
     multi_hit_packs_mean: 'Packs with 2 or more hits per show', avg_packs_per_chase: 'Packs a typical chase buys',
     shipments_mean: 'Shipments per show, on average', kept_packs: 'Packs kept', unsold_packs_mean: 'Packs left unsold, on average',
-    expected_packs_to_hit: 'Packs until a hit, on average', per_pack_chance: 'Chance a pack has a hit'
+    expected_packs_to_hit: 'Packs until a hit, on average', per_pack_chance: 'Chance a pack has a hit',
+    packs_opened: 'Packs opened', cases_opened: 'Cases opened', singles_sold_mean: 'Singles sold per show, on average',
+    singles_unsold_mean: 'Singles left unsold, on average', bulk_cards_mean: 'Cards to bulk, on average',
+    single_market_value_mean_cents: 'Market value of the cards you list, on average'
   };
+  // Break-even as a price, or (selling singles) as the share of market the cards must sell for
+  function beRow(be, short) {
+    if (be.unit === 'share of market') return tr('Break-even sale price (share of market)', isNum(be.market_share_bps) ? pct(be.market_share_bps) : 'none found');
+    return tr((short ? 'Break-even' : 'Break-even price') + (be.unit ? ' ' + be.unit : ''), isNum(be.price_cents) ? money(be.price_cents) : 'none found');
+  }
   function statValue(k, v) {
     if (typeof v === 'string') return clean(v);
     if (typeof v === 'boolean') return v ? 'Yes' : 'No';
@@ -557,7 +565,7 @@
     tb.appendChild(tr('Net profit', profitWords(ex.net_profit_cents), 'head total'));
     tb.appendChild(tr('Profit per pack' + (isNum(ex.packs_used) ? ' (' + num(ex.packs_used) + ' packs used)' : ''), money(ex.profit_per_pack_cents)));
     tb.appendChild(tr('Margin (profit as a share of sales)', pct(ex.margin_bps)));
-    tb.appendChild(tr('Break-even price' + (be.unit ? ' ' + be.unit : ''), isNum(be.price_cents) ? money(be.price_cents) : 'none found'));
+    tb.appendChild(beRow(be));
     card.appendChild(el('h4', { text: 'Where the money goes (average show)' }));
     card.appendChild(t);
     if (be.note) card.appendChild(el('p', { class: 'help', text: 'Break-even: ' + be.note }));
@@ -573,7 +581,7 @@
     if (keys.length) {
       var st = el('table', { class: 'tbl' }), sb = el('tbody');
       st.appendChild(sb);
-      keys.forEach(function (k) { sb.appendChild(tr(STAT_LABELS[k] || words(k.replace(/_cents$|_bps$|_mean$/, '').replace(/^p_/, 'chance of ')), statValue(k, stats[k]))); });
+      keys.forEach(function (k) { sb.appendChild(tr(STAT_LABELS[k] || (/^pulled: /.test(k) ? 'Pulled per show, average: ' + k.slice(8) : null) || words(k.replace(/_cents$|_bps$|_mean$/, '').replace(/^p_/, 'chance of ')), statValue(k, stats[k]))); });
       card.appendChild(el('h4', { text: 'More about this format' }));
       card.appendChild(st);
     }
@@ -854,6 +862,10 @@
 
     var format = formatById(S.plan.formatId);
     if (!format) { left.appendChild(el('p', { class: 'muted', text: 'No formats are available.' })); return; }
+    if (format.id === 'rip_singles') {
+      left.appendChild(batch.set_code ? caseRatesCard(batch.set_code)
+        : el('div', { class: 'card' }, el('p', { class: 'err', text: 'This batch has no set code, so YGOMath can\'t look up its card prices or pull rates. Add the set code to the batch on Inventory.' })));
+    }
     var formCard = el('div', { class: 'card' }, el('span', { class: 'label', text: '3. Your numbers for ' + format.name }), el('p', { class: 'muted', text: 'Loading…' }));
     left.appendChild(formCard);
     var want = S.plan.batchId + '|' + format.id;
@@ -932,6 +944,127 @@
     }, function () { /* no suggestion: the fields still work */ });
   }
 
+
+  /* ---------- hits per case (the rip-and-sell-singles format) ---------- */
+  function wholeText(v) { return /^\d+$/.test(String(v).trim()); }
+  function caseRatesCard(code) {
+    var card = el('div', { class: 'card case-card' }, el('span', { class: 'label', text: 'Hits per case' }), el('p', { class: 'muted', text: 'Loading…' }));
+    function draw(d) {
+      clear(card);
+      var rows = (d.rows || []).map(function (r) {
+        var counts = !('chance' in r) && !('rest_of_foil' in r);
+        return { r: r, own: r.source === 'Your own entry', edit: counts, changed: false, removed: false,
+          min: counts ? String(r.min) : '', max: counts ? String(r.max) : '', per: r.per === 'box' ? 'box' : 'case' };
+      });
+      card.appendChild(el('span', { class: 'label', text: 'Hits per case in ' + (d.name || code) }));
+      card.appendChild(el('p', { class: 'help', text: 'How many cards of each rarity a case gives' +
+        (d.packs_per_case ? ' (here a case is ' + num(d.boxes_per_case) + ' boxes, ' + num(d.packs_per_case) + ' packs)' : '') +
+        '. A number that changes from case to case gets a lowest and a highest: every simulated show picks one in between. ' +
+        'Rarities in one row share the count, like 6 to 7 Starlight and Collector\'s Rares together.' }));
+      var list = el('div', { class: 'case-rows' });
+      card.appendChild(list);
+      var err = el('p', { class: 'err', role: 'alert' });
+      function perSelect(cur, label) {
+        var s = el('select', { 'aria-label': label }, el('option', { value: 'case', text: 'per case' }), el('option', { value: 'box', text: 'per box' }));
+        s.value = cur;
+        return s;
+      }
+      function rowNode(o) {
+        var r = o.r, label = r.rarities.join(' + '), node;
+        var where = o.own ? 'your own numbers' : 'from the pull-rate research' + (r.confirmed ? ' (Konami)' : ', not confirmed');
+        var priced = isNum(r.cards_priced) && r.cards_priced > 0
+          ? num(r.cards_priced) + ' cards priced, best ' + money(r.top_cents) + ', average ' + money(r.average_cents)
+          : (isNum(r.cards_priced) ? 'no card prices match this rarity' : 'saved after you press Save');
+        var body;
+        if (!o.edit) {
+          body = el('span', { class: 'case-fixed', text: 'chance' in r ? trimZeros((r.chance * 100).toFixed(2)) + '% chance per pack'
+            : 'the rest of the ' + num(r.rest_of_foil) + ' foil cards per box' });
+        } else {
+          var mi = el('input', { type: 'text', inputmode: 'numeric', value: o.min, 'aria-label': 'Lowest number of ' + label });
+          var ma = el('input', { type: 'text', inputmode: 'numeric', value: o.max, 'aria-label': 'Highest number of ' + label });
+          var per = perSelect(o.per, 'Per case or per box for ' + label);
+          var upd = function () { o.min = mi.value.trim(); o.max = ma.value.trim(); o.per = per.value; o.changed = true; };
+          mi.addEventListener('input', upd);
+          ma.addEventListener('input', upd);
+          per.addEventListener('change', upd);
+          body = el('span', { class: 'case-edit' }, mi, el('span', { text: 'to' }), ma, per);
+        }
+        var rm = o.own ? el('button', { class: 'btn small', type: 'button', text: 'Remove', onclick: function () { o.removed = true; node.remove(); } }) : null;
+        node = el('div', { class: 'case-row' }, el('div', { class: 'case-head' }, el('b', { class: 'case-name ' + rarityClass(label), text: label }), rm),
+          body, el('p', { class: 'help', text: priced + ' · ' + where }));
+        return node;
+      }
+      rows.forEach(function (o) { list.appendChild(rowNode(o)); });
+      if ((d.unknown || []).length) {
+        card.appendChild(el('p', { class: 'warn-line', text: 'No pull rate yet for ' + d.unknown.join(', ') + ': none of those are counted until you add a row for them.' }));
+      }
+      var add = el('details', { class: 'more' }, el('summary', { text: 'Add a row' }));
+      var chips = el('div', { class: 'chips', role: 'group', 'aria-label': 'Rarities for the new row' });
+      (d.priced_rarities || []).forEach(function (n) {
+        chips.appendChild(el('label', { class: 'chip' }, el('input', { type: 'checkbox', value: n }), el('span', { text: n })));
+      });
+      var amin = el('input', { type: 'text', inputmode: 'numeric', placeholder: 'lowest', 'aria-label': 'Lowest number' });
+      var amax = el('input', { type: 'text', inputmode: 'numeric', placeholder: 'highest', 'aria-label': 'Highest number' });
+      var aper = perSelect('case', 'Per case or per box');
+      add.appendChild(el('p', { class: 'help', text: 'Tick one rarity, or several that share one count.' }));
+      add.appendChild(chips);
+      add.appendChild(el('div', { class: 'case-edit' }, amin, el('span', { text: 'to' }), amax, aper));
+      add.appendChild(el('button', { class: 'btn', type: 'button', text: 'Add this row', onclick: function () {
+        err.textContent = '';
+        var names = Array.prototype.filter.call(chips.querySelectorAll('input'), function (c) { return c.checked; }).map(function (c) { return c.value; });
+        if (!names.length) { err.textContent = 'Tick one or more rarities for the new row.'; return; }
+        var lo = amin.value.trim(), hi = amax.value.trim() || lo;
+        if (!wholeText(lo) || !wholeText(hi)) { err.textContent = 'Type the lowest and highest as whole numbers, like 6 and 7.'; return; }
+        var taken = rows.filter(function (o) { return !o.removed; }).map(function (o) { return o.r.rarities; }).reduce(function (a, b) { return a.concat(b); }, []);
+        var dup = names.filter(function (n) { return taken.indexOf(n) >= 0; });
+        if (dup.some(function (n) { return rows.some(function (o) { return o.own && !o.removed && o.r.rarities.indexOf(n) >= 0; }); })) {
+          err.textContent = dup.join(', ') + ' is already in one of your rows. Remove that row first.'; return;
+        }
+        rows.forEach(function (o) {    // a rarity moves into the new row: drop the research row it was in
+          if (!o.removed && !o.own && o.r.rarities.some(function (n) { return names.indexOf(n) >= 0; })) { o.removed = true; }
+        });
+        var o = { r: { rarities: names }, own: true, edit: true, changed: true, removed: false, min: lo, max: hi, per: aper.value };
+        rows.push(o);
+        clear(list);
+        rows.forEach(function (x) { if (!x.removed) list.appendChild(rowNode(x)); });
+        Array.prototype.forEach.call(chips.querySelectorAll('input'), function (c) { c.checked = false; });
+        amin.value = amax.value = '';
+        toast('Row added. Press Save to keep it.');
+      } }));
+      card.appendChild(add);
+      var save = el('button', { class: 'btn primary', type: 'button', text: 'Save hits per case', onclick: function () {
+        err.textContent = '';
+        var send = [], bad = null;
+        rows.forEach(function (o) {
+          if (o.removed || !o.edit || !(o.own || o.changed)) return;
+          if (!wholeText(o.min) || !wholeText(o.max)) { bad = bad || 'Type whole numbers for ' + o.r.rarities.join(' + ') + '.'; return; }
+          send.push({ rarities: o.r.rarities, per: o.per, min: parseInt(o.min, 10), max: parseInt(o.max, 10) });
+        });
+        if (bad) { err.textContent = bad; return; }
+        save.disabled = true;
+        api('PUT', '/api/case-rates/' + encodeURIComponent(code), send.length ? { rows: send } : { reset: true }).then(function (nd) {
+          toast('Hits per case saved.');
+          draw(nd);
+        }, function (e) { err.textContent = errText(e); save.disabled = false; });
+      } });
+      var reset = d.own ? el('button', { class: 'btn', type: 'button', text: 'Back to the research numbers', onclick: function () {
+        if (!window.confirm('Remove your own hits per case for ' + (d.name || code) + '?')) return;
+        api('PUT', '/api/case-rates/' + encodeURIComponent(code), { reset: true }).then(function (nd) { toast('Back to the research numbers.'); draw(nd); },
+          function (e) { err.textContent = errText(e); });
+      } }) : null;
+      card.appendChild(err);
+      card.appendChild(el('div', { class: 'btnrow' }, save, reset));
+      var pr = d.prices || {};
+      card.appendChild(el('p', { class: 'help', text: 'Card prices: ' + num(pr.count || 0) + ' cards' + (pr.source ? ' from ' + pr.source : '') +
+        (pr.taken_at ? ', ' + String(pr.taken_at).slice(0, 10) : '') +
+        (pr.presale ? '. Some are pre-release prices, which often drop after launch: press Update prices again then.' : '.') }));
+    }
+    api('GET', '/api/case-rates/' + encodeURIComponent(code)).then(draw, function (e) {
+      clear(card).appendChild(el('p', { class: 'err', text: errText(e) }));
+    });
+    return card;
+  }
+
   /* ---------- Compare ---------- */
   var compareState = { batchId: null, out: null };
   function renderCompare() {
@@ -1008,7 +1141,7 @@
         el('table', { class: 'tbl' }, el('tbody', {},
           tr('Range (bad show to good show)', money(sim.p10_cents) + ' to ' + money(sim.p90_cents)),
           tr('Typical show', money(sim.p50_cents)),
-          tr('Break-even' + (be.unit ? ' ' + be.unit : ''), isNum(be.price_cents) ? money(be.price_cents) : 'none found'),
+          beRow(be, true),
           tr('Whatnot fees', money(fees.total_cents) + ' of ' + money(ex.money_in_cents)),
           tr('Profit per pack', money(ex.profit_per_pack_cents)))),
         (Array.isArray(r.warnings) && r.warnings.length) ? el('p', { class: 'help', text: 'Heads up: ' + r.warnings[0] }) : null,

@@ -581,6 +581,44 @@ def _with_basis(result, info, text):
     return result
 
 
+SINGLES_FORMAT = "rip_singles"
+
+
+def with_singles(app, con, entry, code, wanted=True):
+    """The pull entry plus the set's single-card prices ("singles"), which the singles format values pulls with."""
+    if not wanted or not code:
+        return entry
+    rows, _info = prices.singles(con, code, app.newsbot_db, limit=2000)
+    out = dict(entry or {})
+    out["singles"] = [{"number": r.get("number"), "name": r.get("name"), "rarity": r.get("rarity"),
+                       "market_cents": r.get("market_cents"), "presale": bool(r.get("presale"))} for r in rows]
+    return out
+
+
+def case_rates(app, con, code):
+    """The hits-per-case table of a set as the singles format uses it, for the page."""
+    code = pullrates.clean_code(code)
+    entry = pullrates.entry(con, code)
+    if entry is None:
+        raise NotFound("That set isn't in YGOMath's list.")
+    rows, info = prices.singles(con, code, app.newsbot_db, limit=2000)
+    full = with_singles(app, con, entry, code)
+    t = plain(app.calc.case_table(full))
+    out_rows = []
+    for r in t.get("rows") or []:
+        cards = r.get("cards") or []
+        out_rows.append({k: r.get(k) for k in ("rarities", "per", "min", "max", "chance", "rest_of_foil", "source",
+                                               "confirmed") if r.get(k) is not None}
+                        | {"cards_priced": len(cards), "top_cents": cards[0][0] if cards else None,
+                           "average_cents": (sum(c[0] for c in cards) + len(cards) // 2) // len(cards) if cards else None})
+    return {"code": code, "name": entry.get("name") or code, "packs_per_box": t.get("packs_per_box"),
+            "boxes_per_case": t.get("boxes_per_case"), "packs_per_case": t.get("packs_per_case"),
+            "rows": out_rows, "unknown": t.get("unknown") or [], "priced_rarities": t.get("priced_rarities") or [],
+            "own": bool(entry.get("case_hits")),
+            "prices": {"source": SOURCE_NAMES.get(info.get("source"), info.get("source")), "taken_at": info.get("taken_at"),
+                       "count": len(rows), "presale": any(r.get("presale") for r in rows)}}
+
+
 def plan(app, con, data):
     only_keys(data, {"batch_id", "format", "params"})
     batch = need_batch(app, con, data)
@@ -589,7 +627,7 @@ def plan(app, con, data):
         raise BadInput("Pick a format first.")
     fees = load_fees(app, con)
     fees_obj = fees_for_calc(app, fees)
-    entry = pullrates.entry(con, batch["set_code"])
+    entry = with_singles(app, con, pullrates.entry(con, batch["set_code"]), batch["set_code"], fmt == SINGLES_FORMAT)
     params, info, text = guess_prices(app, con, fmt, need_params(data.get("params")), batch, fees_obj, entry)
     result = _with_basis(plain(app.calc.run_format(fmt, params, batch, fees_obj, entry)), info, text)
     return batch, fees, result
@@ -608,6 +646,7 @@ def compare(app, con, data):
     if not by_format:                     # what calc compares when given nothing: every format but giveaways
         by_format = {s["id"]: {} for s in plain(app.calc.format_specs())
                      if isinstance(s, dict) and s.get("id") and s.get("id") != "giveaway_plan"}
+    entry = with_singles(app, con, entry, batch["set_code"], SINGLES_FORMAT in by_format)
     basis, filled, notes = None, {}, {}
     for fid, p in by_format.items():
         found = price_keys(app, fid)
@@ -1168,6 +1207,8 @@ ROUTES = [
     ("GET", r"/api/pullrates", "api_pullrates", False),
     ("GET", r"/api/pullrates/([A-Za-z0-9-]{2,16})", "api_pullrate", False),
     ("PUT", r"/api/pullrates/([A-Za-z0-9-]{2,16})", "api_pullrate_put", False),
+    ("GET", r"/api/case-rates/([A-Za-z0-9-]{2,16})", "api_case_rates", False),
+    ("PUT", r"/api/case-rates/([A-Za-z0-9-]{2,16})", "api_case_rates_put", False),
     ("GET", r"/api/tuning", "api_tuning", False),
     ("GET", r"/api/art/([A-Za-z0-9-]{2,16})", "api_art", False),
     ("POST", r"/api/login", "api_login", False),
@@ -1502,6 +1543,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_tuning(self, con, data):
         return tuning(self.app, con, price_code(self.qs("set_code"), allow_empty=True))
+
+    def api_case_rates(self, con, data, code):
+        return case_rates(self.app, con, code)
+
+    def api_case_rates_put(self, con, data, code):
+        only_keys(data, {"rows", "reset"})
+        if data.get("reset") is True:
+            rows = []
+        else:
+            rows = data.get("rows")
+            if not isinstance(rows, list):
+                raise BadInput("Send the rows of hits per case as a list.")
+        try:
+            pullrates.save_case_hits(con, code, rows)
+        except pullrates.BadRates as e:
+            raise BadInput(str(e))
+        return case_rates(self.app, con, code)
 
     def api_art(self, con, data, code):
         """The chase cards and booster picture of a set. The first ask starts the download in the background
