@@ -65,7 +65,7 @@ On **Live**, start a session from your plan, then:
   the packs.
 - **Sell sealed:** the boxes sold unopened. No ripping, so no pull luck. The starting price is the market
   price of a box (90 / 100 / 110% for low / typical / high, a guess: type what your boxes really sell for).
-  Needs a batch of boxes; loose packs are sold with Single packs.
+  A case is sold as its boxes (when the set's box size is known). Loose packs are sold with Single packs.
 - **Rip and sell singles:** you open the packs (a box, a case, or any number) and sell the cards one by one on
   Whatnot at a share of their TCGplayer market price. Cards cheaper than your cutoff go to bulk. Use it with
   **Compare** to see whether ripping beats selling the packs. It needs two things:

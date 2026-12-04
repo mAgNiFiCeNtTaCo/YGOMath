@@ -323,6 +323,7 @@ def _batch_ctx(batch):
         "available": available,
         "packs_per_unit": ppu if isinstance(ppu, int) and not isinstance(ppu, bool) and ppu >= 1 else None,
         "name": str(batch.get("name") or batch.get("set_code") or "this batch"),
+        "kind": batch.get("kind") if batch.get("kind") in ("pack", "box", "case") else None,
     }
 
 
@@ -820,7 +821,8 @@ def _formats():
          "unit": "per box",
          "price_guess_bps": list(SEALED_GUESS_BPS),
          "params": [
-             _p("boxes", "Boxes to sell", "Whole boxes from this batch. Leave empty for every whole box left.",
+             _p("boxes", "Boxes to sell", "Whole boxes from this batch (a case is sold as its boxes). Leave empty for "
+                "every whole box left.",
                 "int", None, 1, MAX_PACKS),
              _p("box_price_low_cents", "Low price per box", "A slow moment: the least a box goes for. Leave empty "
                 "for the starting guess (90% of the market price of a box, or of your cost when no price is saved).",
@@ -2042,23 +2044,37 @@ def _prep_rip_singles(out, ctx, f, pull_entry, warnings):
             "price_words": f"{ty_b / 100:g}% of market a card", "break_even": break_even}
 
 
-def _prep_sell_sealed(out, ctx, f, pull_entry, warnings):
+def _sealed_unit(ctx, pull_entry):
+    """(packs in one sealed unit, its name): a box of the set's size when the batch splits into boxes (a case of
+    12 boxes sells as 12 boxes), else the batch's own unit (a case when the set's box size is unknown)."""
     ppu = ctx["packs_per_unit"]
     if not ppu or ppu < 2:
         raise ValidationError("This batch is loose packs, not boxes: use Single packs to sell them sealed.", "boxes")
+    ppb = (pull_entry or {}).get("packs_per_box")
+    if isinstance(ppb, int) and not isinstance(ppb, bool) and 2 <= ppb <= ppu and ppu % ppb == 0:
+        return ppb, "box"
+    return ppu, "case" if ctx.get("kind") == "case" else "box"
+
+
+def _units(n, word):
+    return f"{n:,} {word}{'es' if word == 'box' and n != 1 else 's' if n != 1 else ''}"
+
+
+def _prep_sell_sealed(out, ctx, f, pull_entry, warnings):
+    ppu, word = _sealed_unit(ctx, pull_entry)
     whole = ctx["available"] // ppu
     if whole < 1:
-        raise ValidationError(f"Fewer than {ppu} packs are left, so no whole box: use Single packs.", "boxes")
+        raise ValidationError(f"Fewer than {ppu} packs are left, so no whole {word}: use Single packs.", "boxes")
     if out["boxes"] is None:
         out["boxes"] = min(whole, MAX_PACKS)
     if out["boxes"] > whole:
-        raise ValidationError(f"Boxes to sell: this batch has {whole:,} whole box{'es' if whole != 1 else ''} left.",
-                              "boxes")
+        raise ValidationError(f"Boxes to sell: this batch has {_units(whole, 'whole ' + word)} left.", "boxes")
     boxes = out["boxes"]
     lo, ty, hi = SEALED_GUESS_BPS
-    low, typ, high = _fill_prices(out, "box_price", ctx["cpp"] * ppu, warnings, "box",
-                                  (lo, ty, hi, "Sealed boxes: 90 / 100 / 110% of the price of a box, a starting "
-                                   "guess, not confirmed. Type the prices your boxes really sell for."))
+    low, typ, high = _fill_prices(out, "box_price", ctx["cpp"] * ppu, warnings, word,
+                                  (lo, ty, hi, f"Sealed: 90 / 100 / 110% of the price of a {word}, a starting "
+                                   f"guess, not confirmed. Type the prices your {word}{'es' if word == 'box' else 's'} "
+                                   "really sell for."))
     st = out["sell_through_bps"] / 10000
     per_buyer, refund_p = out["boxes_per_buyer"], out["refund_bps"] / 10000
     give = _Giveaways(out, ctx, f)
@@ -2075,15 +2091,15 @@ def _prep_sell_sealed(out, ctx, f, pull_entry, warnings):
         return fi, la, rf, rl, (), n * box_cost, s * ship_cost, s * sup_cost, give.draw(rng), promo, 0, n * ppu
 
     def stats(runs):
-        return {"boxes": boxes, "packs_per_box": ppu, "boxes_sold_mean": _r(acc["sold"] / runs, 2),
-                "shipments_mean": _r(acc["shipments"] / runs, 2)}
+        return {"boxes": boxes, "packs_per_box": ppu, "sealed_unit": word,
+                "boxes_sold_mean": _r(acc["sold"] / runs, 2), "shipments_mean": _r(acc["shipments"] / runs, 2)}
 
     def exact():
         return _exact_simple(f, (low, typ, high), boxes, st, per_buyer, refund_p, box_cost, 0.0, 0.0,
                              give.expected() + promo, cancel=False)
 
     return {"sim": sim, "stats": stats, "exact": exact, "typical": typ,
-            "what": f"{boxes:,} sealed box{'es' if boxes != 1 else ''}", "price_words": f"{fmt_money(typ)} a box"}
+            "what": _units(boxes, word), "price_words": f"{fmt_money(typ)} a {word}"}
 
 
 # --------------------------------------------------------------------------- how to run a break
@@ -2209,7 +2225,7 @@ def _suggestions(batch, fees, pull_entry, params_by_format, results, runs, seed,
                 "expected_cents": net, "p_loss": p_loss, "p10_cents": r["sim"]["p10_cents"],
                 "p90_cents": r["sim"]["p90_cents"]}
         item.update(extra)
-        item["text"] = ("Loses less: " if net < 0 else "") + text_fn(item) + (f" Expected {fmt_money(net)} (range {fmt_money(item['p10_cents'])} to "
+        item["text"] = ("Loses less: " if net < 0 else "") + text_fn(item, r) + (f" Expected {fmt_money(net)} (range {fmt_money(item['p10_cents'])} to "
                                         f"{fmt_money(item['p90_cents'])}), {_fmt_pct(p_loss)} chance of a loss.")
         items.append(item)
 
@@ -2224,7 +2240,7 @@ def _suggestions(batch, fees, pull_entry, params_by_format, results, runs, seed,
             spread_lo, spread_hi = old - params["sell_low_bps"], params["sell_high_bps"] - old
             params.update(sell_typical_bps=new, sell_low_bps=max(0, new - spread_lo),
                           sell_high_bps=min(100000, new + spread_hi))
-            tried(fid, params, "share", lambda it, o=old, n=new: (
+            tried(fid, params, "share", lambda it, res, o=old, n=new: (
                 f"Rip and sell singles at about {n / 100:g}% of market instead of {o / 100:g}%."
                 + (" That is more than the cards' market price: unlikely." if n > 10000 else "")),
                 {"from_bps": old, "to_bps": new})
@@ -2241,17 +2257,16 @@ def _suggestions(batch, fees, pull_entry, params_by_format, results, runs, seed,
         params.update({ty_k: new, lo_k: max(1, int(params[lo_k] * new / old + 0.5)),
                        hi_k: min(MAX_CENTS, max(new, int(params[hi_k] * new / old + 0.5)))})
         unit = _spec(fid)["unit"]
-        tried(fid, params, "price", lambda it, o=old, n=new, u=unit, lab=r["label"]: (
+        tried(fid, params, "price", lambda it, res, o=old, n=new, u=unit, lab=r["label"]: (
             f"{lab} at about {fmt_money(n)} {u} instead of {fmt_money(o)} (+{(n - o) * 100 / o:.0f}%). "
             "Only works if buyers really pay that."), {"from_cents": old, "to_cents": new})
 
     sealed = (suggest_params or {}).get("sell_sealed")
     if "sell_sealed" not in params_by_format and sealed is not None:
-        tried("sell_sealed", dict(sealed), "format", lambda it: (
-            f"A different format: sell {it['params']['boxes']:,} box{'es' if it['params']['boxes'] != 1 else ''} "
-            f"sealed at about {fmt_money(it['params']['box_price_typical_cents'])}"
-            f"{' each' if it['params']['boxes'] != 1 else ''} (no ripping, no pull luck)."),
-            {})
+        tried("sell_sealed", dict(sealed), "format", lambda it, res: (
+            f"A different format: sell {_units(it['params']['boxes'], res['stats']['sealed_unit'])} sealed at about "
+            f"{fmt_money(it['params']['box_price_typical_cents'])}{' each' if it['params']['boxes'] != 1 else ''} "
+            "(no ripping, no pull luck)."), {})
 
     good = sorted([i for i in items if i["expected_cents"] >= 0],
                   key=lambda i: (i["kind"] != "format", i.get("to_cents", 0) / max(1, i.get("from_cents", 1))

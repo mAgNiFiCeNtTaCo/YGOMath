@@ -51,6 +51,23 @@ class SellSealed(unittest.TestCase):
         self.assertEqual(one["params"]["boxes"], 1)
 
 
+    def test_a_case_sells_as_boxes(self):
+        case = {"name": "Case", "kind": "case", "price_paid_cents": 60000, "tax_paid_cents": 0, "quantity": 1,
+                "packs_per_unit": 288}
+        r = run_format("sell_sealed", {}, case, FEES, {"packs_per_box": 24}, runs=100)
+        self.assertEqual(r["params"]["boxes"], 12)
+        self.assertEqual(r["params"]["box_price_typical_cents"], 5000)             # $600 / 12 boxes
+        self.assertEqual(r["stats"]["sealed_unit"], "box")
+        self.assertIn("Sell sealed, 12 boxes of Case", r["summary"])
+        whole = run_format("sell_sealed", {}, case, FEES, runs=100)               # box size unknown: the case itself
+        self.assertEqual((whole["params"]["boxes"], whole["stats"]["sealed_unit"]), (1, "case"))
+        self.assertIn("$600.00 a case", whole["summary"])
+        out = compare(case, FEES, {"packs_per_box": 24}, {"single_packs": {"price_typical_cents": 150}}, runs=100,
+                      suggest_params={"sell_sealed": {"box_price_typical_cents": 4900}})
+        idea = [i for i in out["suggestions"]["items"] if i["format"] == "sell_sealed"][0]
+        self.assertIn("sell 12 boxes sealed at about $49.00 each", idea["text"])
+
+
 class BreakGuide(unittest.TestCase):
     def rows(self, r):
         return {row["label"]: row for row in r["guide"]["rows"]}
