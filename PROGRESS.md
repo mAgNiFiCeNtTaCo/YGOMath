@@ -12,7 +12,7 @@ the iPhone during a stream; History of real against predicted.
 - Look: dark duel-arena theme (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
   booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
   real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
-- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.1.1 built; 1.1.0 published).
+- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.1.1, published).
 - Tests: 230 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
   pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
@@ -35,7 +35,7 @@ the iPhone during a stream; History of real against predicted.
 - Owner asked where hit rates are set: Plan, Rip and sell singles, Hits per case. Beyond the Brave still needs
   Starlight Rare (Extended Art) and Ultra Rare (Extended Art) rates (no public source; owner to enter).
 - Version 1.1.1: `dist/YGOMath-1.1.1.zip` built and tested unpacked (230 tests with the bundled Python, launcher on a
-  test port), Defender: no threats, SHA-256 31666cb8598eed995e21854f1a1149d3920d7652433e40a02e040f23341087ac. Not published yet (owner's call).
+  test port), Defender: no threats, SHA-256 31666cb8598eed995e21854f1a1149d3920d7652433e40a02e040f23341087ac. Published by the owner 2026-12-04 as release v1.1.1 (Latest); the uploaded zip matches.
 
 ### 2026-12-03 (night): rip and sell singles, Windows download 1.1.0
 - New format **Rip and sell singles** (`rip_singles`): open the packs, value every card at its market price, sell
