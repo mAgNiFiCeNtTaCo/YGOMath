@@ -1,7 +1,7 @@
 # YGOMath
 
 A rip-profit calculator for selling Yu-Gi-Oh! packs on Whatnot. Enter what the product cost, pick a format
-(single packs, rip til you hit, pack or type breaks, ripping and selling the singles, giveaways) and see the expected profit after Whatnot's fees,
+(single packs, rip til you hit, pack or type breaks, ripping and selling the singles, selling sealed, giveaways) and see the expected profit after Whatnot's fees,
 its range, the chance of a loss and the break-even price. Live mode on the phone tracks a real show against the
 estimate; History keeps every show.
 

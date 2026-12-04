@@ -145,8 +145,23 @@ rest sell at market x a triangular share (sell_low/typical/high_bps), each an or
 `break_even` = `{"price_cents": null, "unit": "share of market", "market_share_bps", "note"}`: the lowest typical
 share at which the first 2,000 shows' mean profit is >= 0.
 
-`compare(batch, fees, pull_entry, params_by_format, runs, seed) -> {"results":[...], "best_expected": id,
-"lowest_risk": id}`; lowest risk = smallest p_loss, ties broken by highest p10.
+Sell sealed (`sell_sealed`, added 2026-12-03): whole boxes sold unopened, each box one order at a triangular
+price (`box_price_low/typical/high_cents`; the spec's `price_guess_bps` [9000, 10000, 11000] is the starting guess
+on the price of a box; the server prices it from the box market, never from single-pack sales). Product cost =
+boxes sold x packs per box x cost per pack. Refused for loose packs (packs_per_unit < 2).
+
+Pack and type breaks carry `guide` = `{"title", "unit": "slot"|"spot", "rows": [{"label", "cents"} or {"label",
+"text"}, "total"?], "steps": [str]}`: the money of one slot/spot at the typical price (fees averaged over a
+buyer's first and later orders) and the steps with this rip's numbers.
+
+`compare(batch, fees, pull_entry, params_by_format, runs, seed, suggest_params=None) -> {"results":[...],
+"best_expected": id, "lowest_risk": id, "suggestions": null | {"all_lose": true, "least_loss": id, "note",
+"items": [{"kind": "price"|"share"|"format", "format", "label", "params", "expected_cents", "p_loss", "p10_cents",
+"p90_cents", "text", "from_cents"/"to_cents" | "from_bps"/"to_bps"}]}}`; lowest risk = smallest p_loss, ties broken
+by highest p10. Suggestions only when every ranked format loses: each priced format at its break-even x 1.1
+rounded up to 25 cents (low/high scaled with it), singles at break-even share + 5 points, and Sell sealed with
+`suggest_params["sell_sealed"]` when it wasn't compared; listed when they don't lose, or lose less than the best
+format (text starts "Loses less: "), at most 5. The server passes the market-priced sealed params.
 
 ### 1.7 Live + history
 Event dicts (stored by Server, in order): `{"type":"sale","price_cents","new_buyer":bool,"packs":1}`,

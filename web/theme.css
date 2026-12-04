@@ -109,6 +109,14 @@ input[type=text]:focus, select:focus, .inwrap:focus-within { border-color: var(-
 /* ---------- results ---------- */
 .hero { background: rgba(255, 255, 255, .04); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .hero { container-type: inline-size; }
+/* how to run a break; ideas when every format loses */
+.guide ol.steps { margin: 6px 0 10px; padding-left: 22px; }
+.guide ol.steps li { margin: 6px 0; line-height: 1.45; }
+.suggest { border-color: rgba(232, 186, 74, .55); }
+.sugs { display: grid; gap: 10px; margin: 10px 0; }
+.sug { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: rgba(255, 255, 255, .03); }
+.sug.ok { border-color: rgba(91, 224, 138, .45); }
+.sug p { margin: 0 0 8px; }
 /* the number shrinks to fit its box (a narrow Compare card) and is never split; only words wrap */
 .hero .v { font-size: 30px; font-size: clamp(18px, 16cqi, 30px); font-variant-numeric: tabular-nums; overflow-wrap: normal; }
 .hero .v.pos, .big-num.pos { background: linear-gradient(135deg, #b8ffd6, #5be08a 45%, #4fb8f0); -webkit-background-clip: text; background-clip: text; color: transparent; }

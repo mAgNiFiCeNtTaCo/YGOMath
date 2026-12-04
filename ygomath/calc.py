@@ -691,6 +691,9 @@ def _price_guess():
 
 
 _FORMATS = None
+# Sealed boxes sell near their market price, not at the 130% a pack fetches live: 90 / 100 / 110% of the box market
+# price is a starting guess (not confirmed; RESEARCH.md), replaced by the owner's own prices.
+SEALED_GUESS_BPS = (9000, 10000, 11000)
 
 
 def _formats():
@@ -811,6 +814,26 @@ def _formats():
                 "stays yours, counted at the low share of its market price.", "bps", 10000, 0, 10000),
              per_buyer("cards_per_buyer", "Cards"),
              *_extras()]},
+        {"id": "sell_sealed", "name": "Sell sealed", "allowed": True,
+         "summary": "Sell the boxes unopened, by auction or at a fixed price. No ripping, so no pull luck either way; "
+                    "often the smallest loss when every rip format loses.",
+         "unit": "per box",
+         "price_guess_bps": list(SEALED_GUESS_BPS),
+         "params": [
+             _p("boxes", "Boxes to sell", "Whole boxes from this batch. Leave empty for every whole box left.",
+                "int", None, 1, MAX_PACKS),
+             _p("box_price_low_cents", "Low price per box", "A slow moment: the least a box goes for. Leave empty "
+                "for the starting guess (90% of the market price of a box, or of your cost when no price is saved).",
+                "cents", None, 1, MAX_CENTS),
+             _p("box_price_typical_cents", "Typical price per box", "What a sealed box usually goes for. Leave empty "
+                "for the starting guess: the market price of a box (or your cost when no price is saved).",
+                "cents", None, 1, MAX_CENTS),
+             _p("box_price_high_cents", "High price per box", "A good moment: the most a box goes for. Leave empty "
+                "for the starting guess (110% of the market price of a box).", "cents", None, 1, MAX_CENTS),
+             _p("sell_through_bps", "Boxes that sell", "Chance that each box sells. Unsold boxes stay yours and are "
+                "not a cost.", "bps", 10000, 0, 10000),
+             per_buyer("boxes_per_buyer", "Boxes"),
+             *_extras()]},
         {"id": "giveaway_plan", "name": "Giveaways", "allowed": True,
          "summary": "What a number of giveaways costs you: prize, label and supplies. Whatnot charges no "
                     "fees on a giveaway, but you pay the label.",
@@ -894,10 +917,10 @@ def _clean(spec, params):
     return out
 
 
-def _fill_prices(out, prefix, base_cents, warnings, what):
+def _fill_prices(out, prefix, base_cents, warnings, what, guess=None):
     """Fill empty low/typical/high from the starting guess and check low <= typical <= high."""
     lo_k, ty_k, hi_k = (f"{prefix}_low_cents", f"{prefix}_typical_cents", f"{prefix}_high_cents")
-    lo_bps, ty_bps, hi_bps, label = _price_guess()
+    lo_bps, ty_bps, hi_bps, label = guess or _price_guess()
     if out[ty_k] is None:
         out[ty_k] = min(MAX_CENTS, max(1, int(base_cents * ty_bps / 10000 + 0.5)))
         warnings.append(f"The typical price per {what} is a starting guess ({ty_bps / 100:g}% of your "
@@ -2019,6 +2042,233 @@ def _prep_rip_singles(out, ctx, f, pull_entry, warnings):
             "price_words": f"{ty_b / 100:g}% of market a card", "break_even": break_even}
 
 
+def _prep_sell_sealed(out, ctx, f, pull_entry, warnings):
+    ppu = ctx["packs_per_unit"]
+    if not ppu or ppu < 2:
+        raise ValidationError("This batch is loose packs, not boxes: use Single packs to sell them sealed.", "boxes")
+    whole = ctx["available"] // ppu
+    if whole < 1:
+        raise ValidationError(f"Fewer than {ppu} packs are left, so no whole box: use Single packs.", "boxes")
+    if out["boxes"] is None:
+        out["boxes"] = min(whole, MAX_PACKS)
+    if out["boxes"] > whole:
+        raise ValidationError(f"Boxes to sell: this batch has {whole:,} whole box{'es' if whole != 1 else ''} left.",
+                              "boxes")
+    boxes = out["boxes"]
+    lo, ty, hi = SEALED_GUESS_BPS
+    low, typ, high = _fill_prices(out, "box_price", ctx["cpp"] * ppu, warnings, "box",
+                                  (lo, ty, hi, "Sealed boxes: 90 / 100 / 110% of the price of a box, a starting "
+                                   "guess, not confirmed. Type the prices your boxes really sell for."))
+    st = out["sell_through_bps"] / 10000
+    per_buyer, refund_p = out["boxes_per_buyer"], out["refund_bps"] / 10000
+    give = _Giveaways(out, ctx, f)
+    draw = _drawer(low, typ, high)
+    box_cost, promo = ctx["cpp"] * ppu, out["promo_cents"]
+    ship_cost, sup_cost = f.seller_shipping_cents, f.supplies_cents
+    acc = {"sold": 0, "shipments": 0}
+
+    def sim(rng):
+        n = _binomial(rng, boxes, st)
+        fi, la, rf, rl, s = _split_orders(rng, _draw_prices(rng, n, low, draw), per_buyer, refund_p)
+        acc["sold"] += n
+        acc["shipments"] += s
+        return fi, la, rf, rl, (), n * box_cost, s * ship_cost, s * sup_cost, give.draw(rng), promo, 0, n * ppu
+
+    def stats(runs):
+        return {"boxes": boxes, "packs_per_box": ppu, "boxes_sold_mean": _r(acc["sold"] / runs, 2),
+                "shipments_mean": _r(acc["shipments"] / runs, 2)}
+
+    def exact():
+        return _exact_simple(f, (low, typ, high), boxes, st, per_buyer, refund_p, box_cost, 0.0, 0.0,
+                             give.expected() + promo, cancel=False)
+
+    return {"sim": sim, "stats": stats, "exact": exact, "typical": typ,
+            "what": f"{boxes:,} sealed box{'es' if boxes != 1 else ''}", "price_words": f"{fmt_money(typ)} a box"}
+
+
+# --------------------------------------------------------------------------- how to run a break
+
+def _avg_order_fees(price, f, per_buyer):
+    """Whatnot's fees on one order, averaged over a buyer's first order (which carries the shipping charge) and
+    the later ones."""
+    first = sum(_order_parts(price, f, True)[:3])
+    later = sum(_order_parts(price, f, False)[:3])
+    k = max(1.0, float(per_buyer))
+    return (first + (k - 1) * later) / k
+
+
+def _break_guide(format_id, out, ctx, f, be_price, net):
+    """A plain how-to for a pack break or a type break: the money of one slot or spot at the typical price, and
+    the steps with this rip's numbers. Policy points come from Whatnot's Card Breaks Policy (RESEARCH.md 2)."""
+    rc = lambda x: int(math.floor(x + 0.5))  # noqa: E731
+    cpp = ctx["cpp"]
+    ship = f.seller_shipping_cents + f.supplies_cents
+    be = fmt_money(be_price) if be_price else None
+    if format_id == "pack_break":
+        slots, price, per_buyer = out["slots"], out["slot_price_typical_cents"], out["slots_per_buyer"]
+        fees = _avg_order_fees(price, f, per_buyer)
+        ship_share = ship / max(1.0, per_buyer)
+        left = price - fees - cpp - ship_share
+        rows = [{"label": "Slot price (typical)", "cents": price},
+                {"label": "Whatnot fees on a slot", "cents": -rc(fees)},
+                {"label": "Your pack (cost per pack)", "cents": -rc(cpp)}]
+        if ship_share >= 0.5:
+            rows.append({"label": "Your shipping and supplies, per slot", "cents": -rc(ship_share)})
+        rows += [{"label": "Left per slot sold", "cents": rc(left), "total": True},
+                 {"label": f"All {slots:,} slots at {fmt_money(price)}", "cents": slots * price},
+                 {"label": "What the packs cost you", "cents": -rc(slots * cpp)},
+                 {"label": "Expected profit of the whole break", "cents": net, "total": True},
+                 {"label": "Break-even slot price", "cents": be_price}]
+        how = ("Whatnot's Breaks tool hands out the slots at random" if out["mode"] == "random"
+               else "buyers pick their slot number")
+        unsold = ("Slots nobody buys: those packs stay sealed and yours, they are not a cost of this break."
+                  if out["unsold"] == "keep" else
+                  "If a slot doesn't sell, you cancel the whole break and every buyer gets their money back; Whatnot "
+                  "charges its cancellation fee on each sold slot.")
+        steps = [
+            f"Get ready: {slots:,} slots, one sealed pack of {ctx['name']} each. The packs cost you "
+            f"{fmt_money(rc(slots * cpp))} ({fmt_money(rc(cpp))} each).",
+            f"Before the show, write the rules in the Show Notes: {slots:,} slots, one pack per slot, {how}, and every "
+            "pack is opened live in this show. Whatnot's Card Breaks Policy asks for this.",
+            f"List the slots at about {fmt_money(price)} each."
+            + (f" Below {be} a slot the average break loses money." if be else
+               " No slot price covers the costs with these settings."),
+            unsold,
+            "Show the sealed packs on camera, then open every pack live in this same show and say whose slot it is.",
+            "Ship each buyer their pack's cards. A buyer with several slots gets one package, so shipping and "
+            "supplies count once for them.",
+        ]
+        return {"title": "How to run this break", "unit": "slot", "rows": rows, "steps": steps}
+
+    packs, spots, price = out["packs"], out["spots"], out["spot_price_typical_cents"]
+    per_buyer = out["spots_per_buyer"]
+    fees = _avg_order_fees(price, f, per_buyer)
+    ship_share = ship / max(1.0, per_buyer)
+    left = price - fees - ship_share
+    product = packs * cpp
+    rows = [{"label": "Spot price (typical)", "cents": price},
+            {"label": "Whatnot fees on a spot", "cents": -rc(fees)}]
+    if ship_share >= 0.5:
+        rows.append({"label": "Your shipping and supplies, per spot", "cents": -rc(ship_share)})
+    rows += [{"label": "Left per spot sold", "cents": rc(left), "total": True},
+             {"label": f"The {packs:,} packs you open (all of them, sold or not)", "cents": -rc(product)}]
+    if left > 0:
+        need = math.ceil(product / left - 1e-9)
+        rows.append({"label": f"Spots to sell at {fmt_money(price)} to pay for the packs", "text": f"{need:,} of {spots:,}"})
+        cover = (f"To pay for the packs ({fmt_money(rc(product))}) you need about {need:,} of the {spots:,} spots sold "
+                 f"at {fmt_money(price)}." + (" That is more spots than you have: raise the price or open fewer packs."
+                                               if need > spots else ""))
+    else:
+        cover = "At this price a spot doesn't even cover its own fees and shipping."
+    rows += [{"label": "Expected profit of the whole break", "cents": net, "total": True},
+             {"label": "Break-even spot price", "cents": be_price}]
+    steps = [
+        f"Get ready: {packs:,} sealed packs of {ctx['name']} and {spots:,} spots (for example the attributes, monster "
+        "types or archetypes of this set).",
+        "Pick spots so every spot surely gets at least one card: Whatnot's Card Breaks Policy says every buyer gets at "
+        "least one card. Write the spots and the rules in the Show Notes before the show.",
+        f"Sell the spots at about {fmt_money(price)} each, bought by name or handed out by Whatnot's Breaks tool (no "
+        "wheels: Whatnot bans them)." + (f" Below {be} a spot the average break loses money." if be else ""),
+        f"You open all {packs:,} packs whether or not every spot sells. " + cover,
+        "Open every pack on camera in this same show and sort each card to its spot. The cards of spots nobody bought "
+        "stay yours.",
+        "Ship each buyer the cards of all their spots in one package.",
+    ]
+    return {"title": "How to run this break", "unit": "spot", "rows": rows, "steps": steps}
+
+
+# --------------------------------------------------------------------------- when every format loses
+
+def _price_prefix(format_id):
+    for prm in _spec(format_id)["params"]:
+        if prm["key"].endswith("_typical_cents"):
+            return prm["key"][:-len("_typical_cents")]
+    return None
+
+
+def _round_up(cents, step=25):
+    return int(math.ceil(cents / step) * step)
+
+
+def _suggestions(batch, fees, pull_entry, params_by_format, results, runs, seed, suggest_params):
+    """Ways out when every compared format loses money, each one worked out with the real maths. None when at
+    least one format doesn't lose. Nothing here is a promise: a higher price only helps if buyers pay it."""
+    ranked = [r for r in results if r.get("allowed") and "error" not in r and r["format"] != "giveaway_plan"]
+    if not ranked or any(r["expected"]["net_profit_cents"] >= 0 for r in ranked):
+        return None
+    least = max(ranked, key=lambda r: r["expected"]["net_profit_cents"])
+    items = []
+
+    def tried(fid, params, kind, text_fn, extra):
+        try:
+            r = run_format(fid, params, batch, fees, pull_entry, runs, seed)
+        except ValidationError:
+            return
+        net, p_loss = r["expected"]["net_profit_cents"], r["sim"]["p_loss"]
+        item = {"kind": kind, "format": fid, "label": _spec(fid)["name"], "params": r["params"],
+                "expected_cents": net, "p_loss": p_loss, "p10_cents": r["sim"]["p10_cents"],
+                "p90_cents": r["sim"]["p90_cents"]}
+        item.update(extra)
+        item["text"] = ("Loses less: " if net < 0 else "") + text_fn(item) + (f" Expected {fmt_money(net)} (range {fmt_money(item['p10_cents'])} to "
+                                        f"{fmt_money(item['p90_cents'])}), {_fmt_pct(p_loss)} chance of a loss.")
+        items.append(item)
+
+    for r in ranked:
+        fid, params, be = r["format"], dict(r["params"]), r["break_even"]
+        if fid == "rip_singles":
+            share = be.get("market_share_bps")
+            if share is None:
+                continue
+            new = min(100000, int(math.ceil((share + 500) / 100) * 100))
+            old = params["sell_typical_bps"]
+            spread_lo, spread_hi = old - params["sell_low_bps"], params["sell_high_bps"] - old
+            params.update(sell_typical_bps=new, sell_low_bps=max(0, new - spread_lo),
+                          sell_high_bps=min(100000, new + spread_hi))
+            tried(fid, params, "share", lambda it, o=old, n=new: (
+                f"Rip and sell singles at about {n / 100:g}% of market instead of {o / 100:g}%."
+                + (" That is more than the cards' market price: unlikely." if n > 10000 else "")),
+                {"from_bps": old, "to_bps": new})
+            continue
+        prefix = _price_prefix(fid)
+        price = be.get("price_cents")
+        if not prefix or not price:
+            continue
+        lo_k, ty_k, hi_k = f"{prefix}_low_cents", f"{prefix}_typical_cents", f"{prefix}_high_cents"
+        old = params[ty_k]
+        new = max(_round_up(price * 1.1), price + 1)
+        if new <= old:
+            continue
+        params.update({ty_k: new, lo_k: max(1, int(params[lo_k] * new / old + 0.5)),
+                       hi_k: min(MAX_CENTS, max(new, int(params[hi_k] * new / old + 0.5)))})
+        unit = _spec(fid)["unit"]
+        tried(fid, params, "price", lambda it, o=old, n=new, u=unit, lab=r["label"]: (
+            f"{lab} at about {fmt_money(n)} {u} instead of {fmt_money(o)} (+{(n - o) * 100 / o:.0f}%). "
+            "Only works if buyers really pay that."), {"from_cents": old, "to_cents": new})
+
+    sealed = (suggest_params or {}).get("sell_sealed")
+    if "sell_sealed" not in params_by_format and sealed is not None:
+        tried("sell_sealed", dict(sealed), "format", lambda it: (
+            f"A different format: sell {it['params']['boxes']:,} box{'es' if it['params']['boxes'] != 1 else ''} "
+            f"sealed at about {fmt_money(it['params']['box_price_typical_cents'])}"
+            f"{' each' if it['params']['boxes'] != 1 else ''} (no ripping, no pull luck)."),
+            {})
+
+    good = sorted([i for i in items if i["expected_cents"] >= 0],
+                  key=lambda i: (i["kind"] != "format", i.get("to_cents", 0) / max(1, i.get("from_cents", 1))
+                                 if i["kind"] == "price" else 0, -i["expected_cents"]))
+    other = sorted([i for i in items if i["expected_cents"] < 0 and i["expected_cents"] > least["expected"]["net_profit_cents"]],
+                   key=lambda i: -i["expected_cents"])
+    least_words = f"{least['label']} ({fmt_money(least['expected']['net_profit_cents'])})"
+    if good:
+        note = (f"Every format you picked loses money at these prices; the smallest loss is {least_words}. These changes "
+                "would stop the loss on average (still estimates):")
+    else:
+        note = (f"Every format you picked loses money at these prices, and none of the changes below fixes it. The "
+                f"smallest loss is {least_words}. You can also keep the product sealed for now: prices change after a "
+                "release, up or down.")
+    return {"all_lose": True, "least_loss": least["format"], "note": note, "items": (good + other)[:5]}
+
+
 _PREP = {
     "single_packs": _prep_single,
     "rtyh_one_price": _prep_rtyh_one,
@@ -2027,6 +2277,7 @@ _PREP = {
     "type_break": _prep_type_break,
     "giveaway_plan": _prep_giveaway_plan,
     "rip_singles": _prep_rip_singles,
+    "sell_sealed": _prep_sell_sealed,
 }
 
 
@@ -2117,13 +2368,20 @@ def run_format(format_id, params, batch, fees, pull_entry=None, runs=DEFAULT_RUN
                    f"{_fmt_pct(sim['p_loss'])} chance of a loss, {be_words}. "
                    f"Whatnot fees {fmt_money(fee_parts['total_cents'])} of {fmt_money(money_in)} sold. "
                    f"This is an estimate from {runs:,} simulated shows.")
-    return {"format": format_id, "allowed": True, "label": spec["name"], "params": out,
-            "expected": expected, "exact": prep["exact"](), "break_even": break_even, "sim": sim,
-            "stats": stats, "warnings": warnings, "summary": summary}
+    result = {"format": format_id, "allowed": True, "label": spec["name"], "params": out,
+              "expected": expected, "exact": prep["exact"](), "break_even": break_even, "sim": sim,
+              "stats": stats, "warnings": warnings, "summary": summary}
+    if format_id in ("pack_break", "type_break"):
+        result["guide"] = _break_guide(format_id, out, ctx, f, be_price, net)
+    return result
 
 
-def compare(batch, fees, pull_entry=None, params_by_format=None, runs=DEFAULT_RUNS, seed=DEFAULT_SEED):
-    """Run several formats on the same batch. A format that can't run carries its reason in "error"."""
+def compare(batch, fees, pull_entry=None, params_by_format=None, runs=DEFAULT_RUNS, seed=DEFAULT_SEED,
+            suggest_params=None):
+    """Run several formats on the same batch. A format that can't run carries its reason in "error".
+
+    When every format loses, "suggestions" lists changes that were worked out the same way (a higher price, a
+    higher share for singles, selling sealed with suggest_params["sell_sealed"]); otherwise it is None."""
     if params_by_format is not None and not isinstance(params_by_format, dict):
         raise ValidationError("The settings to compare are not readable.", "params_by_format")
     if params_by_format:
@@ -2145,7 +2403,9 @@ def compare(batch, fees, pull_entry=None, params_by_format=None, runs=DEFAULT_RU
     best = max(ranked, key=lambda r: r["expected"]["net_profit_cents"], default=None)
     safest = min(ranked, key=lambda r: (r["sim"]["p_loss"], -r["sim"]["p10_cents"]), default=None)
     return {"results": results, "best_expected": best["format"] if best else None,
-            "lowest_risk": safest["format"] if safest else None}
+            "lowest_risk": safest["format"] if safest else None,
+            "suggestions": _suggestions(batch, fees, pull_entry, params_by_format, results, runs, seed,
+                                        suggest_params)}
 
 
 # --------------------------------------------------------------------------- live + history

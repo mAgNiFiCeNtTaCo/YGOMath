@@ -74,6 +74,12 @@ confirmed**: no public data on what Yu-Gi-Oh singles sell for on Whatnot was fou
 their own. Hits per case that change from case to case (for example Glorious Victors Starlight + Collector's Rare,
 6 to 7 per case, the owner's figure of 2026-12-03, not confirmed by Konami) are entered by the owner per set.
 
+Sell sealed (added 2026-12-03): selling sealed product is ordinary selling on Whatnot. The starting price of
+90 / 100 / 110% of the box market price (TCGCSV) is **not confirmed**: sealed boxes are assumed to sell near their
+market price, unlike packs opened live; the owner replaces it with their own prices. The break guide's policy
+points (rules in the Show Notes, product on camera, opened in the same show, every buyer gets at least one card,
+no wheels) come from the Card Breaks Policy row in section 2.
+
 ## 3. Pull rates
 
 Konami **publishes no odds for core booster sets**. Official odds exist only for the Rarity Collection /

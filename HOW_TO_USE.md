@@ -9,7 +9,11 @@ it is to lose. Every number is an estimate from 10,000 simulated shows. Real sho
 2. **Plan:** pick the batch, pick a format, fill in your prices (or leave them empty to use the starting guess),
    and press **Work it out**.
 3. **Compare:** every allowed format side by side for the same batch. **★ Best expected profit** is the one that
-   makes the most on an average show. **◆ Lowest risk** is the one least likely to lose money.
+   makes the most on an average show. **◆ Lowest risk** is the one least likely to lose money. When **every**
+   format you ticked loses money, a card on top lists what could help, each worked out with the same maths: a
+   higher price (with how much higher), singles at a higher share of market, or selling the boxes sealed. Only
+   changes that lose less than your best format are listed. **Try it on Plan** copies the suggested prices into
+   that format's numbers. A higher price only helps if buyers really pay it.
 4. **Settings:** check the fees once a month (a red banner reminds you after 30 days), then press
    **I checked the fees today**. Press **Update prices** for a set to get today's TCGplayer market prices.
 
@@ -53,8 +57,15 @@ On **Live**, start a session from your plan, then:
 - **Rip til you hit, per pack:** the buyer pays for each pack and chases the hit. The risk is the buyer's; for you
   it's selling packs at your price, with one shipment per chase.
 - **Pack break (slots):** the box sold as numbered slots, one pack each. The risk is slots that don't sell.
+  Under the result, **How to run this break** shows the money of one slot (price, Whatnot fees, your pack, what
+  is left) and the steps with your numbers: the Show Notes rules Whatnot's Card Breaks Policy asks for, the slot
+  price, what happens to unsold slots, opening and shipping.
 - **Attribute / type / archetype break:** spots like DARK or Dragon. You open everything even if a spot doesn't
-  sell, so unsold spots cost you.
+  sell, so unsold spots cost you. Its **How to run this break** also says how many spots must sell to pay for
+  the packs.
+- **Sell sealed:** the boxes sold unopened. No ripping, so no pull luck. The starting price is the market
+  price of a box (90 / 100 / 110% for low / typical / high, a guess: type what your boxes really sell for).
+  Needs a batch of boxes; loose packs are sold with Single packs.
 - **Rip and sell singles:** you open the packs (a box, a case, or any number) and sell the cards one by one on
   Whatnot at a share of their TCGplayer market price. Cards cheaper than your cutoff go to bulk. Use it with
   **Compare** to see whether ripping beats selling the packs. It needs two things:

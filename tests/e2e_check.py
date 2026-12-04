@@ -129,6 +129,23 @@ def main():
         check("compare picks best and lowest risk", st == 200 and cmp_.get("best_expected")
               and cmp_.get("lowest_risk"), cmp_)
 
+        sealed = results.get("sell_sealed", {}).get("params", {}).get("box_price_typical_cents")
+        check("sell sealed priced from the box market price", isinstance(sealed, int) and abs(sealed - 5021) <= 24,
+              results.get("sell_sealed"))
+        guide = results.get("pack_break", {}).get("guide") or {}
+        check("pack break has a how-to guide", len(guide.get("steps", [])) >= 5 and len(guide.get("rows", [])) >= 5,
+              guide)
+        losing = {"single_packs": {"price_low_cents": 120, "price_typical_cents": 150, "price_high_cents": 180},
+                  "pack_break": {"slot_price_typical_cents": 150}}
+        st, lose = call("POST", "/api/compare", {"batch_id": bid, "params_by_format": losing})
+        sug = (lose or {}).get("suggestions") or {}
+        sealed_ideas = [i for i in sug.get("items", []) if i.get("format") == "sell_sealed"]
+        check("every format loses: suggestions, with selling sealed at the market price",
+              st == 200 and sug.get("all_lose") and sealed_ideas
+              and abs(sealed_ideas[0]["params"]["box_price_typical_cents"] - 5021) <= 24, sug)
+        for item in sug.get("items", []):
+            print("     idea: " + item["text"])
+
         st, sess = call("POST", "/api/sessions", {"batch_id": bid, "format": "single_packs", "params": {}})
         check("session started with a fee snapshot", st == 200 and sess.get("id"), sess)
         sid = sess.get("id")

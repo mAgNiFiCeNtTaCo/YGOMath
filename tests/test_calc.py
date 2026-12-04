@@ -344,7 +344,8 @@ class Formats(unittest.TestCase):
         specs = calc.format_specs()
         ids = [s["id"] for s in specs]
         self.assertEqual(ids, ["single_packs", "rtyh_one_price", "rtyh_per_pack", "pack_break",
-                               "type_break", "rip_singles", "giveaway_plan", "pack_battle", "hit_or_refund"])
+                               "type_break", "rip_singles", "sell_sealed", "giveaway_plan", "pack_battle",
+                               "hit_or_refund"])
         types = {"cents", "int", "bps", "choice", "bool", "prob", "decimal", "rarities"}
         for s in specs:
             self.assertTrue(s["name"] and s["summary"])
@@ -654,7 +655,7 @@ class Formats(unittest.TestCase):
         self.assertEqual(out["lowest_risk"], "pack_break")
         no_nan(out)
         everything = compare(BOX, FEES, CORE, None, runs=100)
-        self.assertEqual(len(everything["results"]), 8)
+        self.assertEqual(len(everything["results"]), 9)
         singles = next(r for r in everything["results"] if r["format"] == "rip_singles")
         self.assertIn("Update prices", singles["error"])       # no card prices in this entry: a clear reason
 

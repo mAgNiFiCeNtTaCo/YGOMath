@@ -451,6 +451,16 @@ def money(cents) -> str:
     return "$" + dollars(cents) if isinstance(cents, int) and not isinstance(cents, bool) else "?"
 
 
+def own_guess(app, fmt):
+    """A format's own starting-guess shares (low, typical, high bps) when it has them (Sell sealed), else None."""
+    for spec in plain(app.calc.format_specs()):
+        if isinstance(spec, dict) and spec.get("id") == fmt:
+            g = spec.get("price_guess_bps")
+            if isinstance(g, list) and len(g) == 3 and all(isinstance(x, int) and x > 0 for x in g):
+                return tuple(g)
+    return None
+
+
 def price_keys(app, fmt):
     """The (low, typical, high) price param keys of a format, or None."""
     for spec in plain(app.calc.format_specs()):
@@ -464,12 +474,13 @@ def price_keys(app, fmt):
     return None
 
 
-def price_basis(app, con, batch):
-    """What an empty sale price is guessed from: {"basis": "history" | "market" | "cost", ...}."""
+def price_basis(app, con, batch, history=True):
+    """What an empty sale price is guessed from: {"basis": "history" | "market" | "cost", ...}.
+    history=False skips the owner's single-pack sales (a sealed box is priced from the market, not from packs)."""
     code = batch.get("set_code") or ""
     if not code:
         return {"basis": "cost", "why": "The batch has no set code, so YGOMath can't look up a market price."}
-    sales = db.sale_prices(con, code)
+    sales = db.sale_prices(con, code) if history else []
     if len(sales) >= 5:
         t = plain(app.calc.tune_prices(sales))
         if isinstance(t, dict) and all(isinstance(t.get(k), int) and t[k] >= 1
@@ -528,6 +539,9 @@ def guess_prices(app, con, fmt, params, batch, fees_obj, entry, basis=None):
     keys, unit = found
     if params.get(keys[1]) is not None:
         return params, None, None                                  # the user typed a typical price
+    own = own_guess(app, fmt)
+    if own and (basis is None or basis.get("basis") == "history"):
+        basis = price_basis(app, con, batch, history=False)        # sealed: from the market, never from pack sales
     basis = basis or price_basis(app, con, batch)
     unit = unit or "per pack"
     label = (read_defaults().get("price_guess") or {}).get("label", "")
@@ -542,12 +556,15 @@ def guess_prices(app, con, fmt, params, batch, fees_obj, entry, basis=None):
             where = "%s on TCGplayer" % (basis["product"] or "a pack")
         g = read_defaults().get("price_guess") or {}
         bps = [g.get(k) for k in ("low_bps", "typical_bps", "high_bps")]
+        if own:
+            bps, label = list(own), "A starting guess, not confirmed: type what your boxes really sell for."
         shares = ("%g%% / %g%% / %g%%" % tuple(b / 100 for b in bps)) if all(isinstance(b, int) for b in bps) \
             else "100% / 130% / 150%"
         text = ("The prices %s are a starting guess from the market price, %s a pack (%s; price of %s, from %s): "
                 "low / typical / high = %s of it%s. %s"
                 % (unit, money(basis["pack_cents"]), where, (basis.get("taken_at") or "?")[:10], basis["source"],
-                   shares, "" if fmt in PER_PACK_PRICE else ", for the packs the format uses", label)).strip()
+                   shares, ", for a whole box" if own else "" if fmt in PER_PACK_PRICE else
+                   ", for the packs the format uses", label)).strip()
     else:
         if fmt in PER_PACK_PRICE:
             guess = (basis["low_cents"], basis["typical_cents"], basis["high_cents"])
@@ -582,6 +599,7 @@ def _with_basis(result, info, text):
 
 
 SINGLES_FORMAT = "rip_singles"
+SEALED_FORMAT = "sell_sealed"
 
 
 def with_singles(app, con, entry, code, wanted=True):
@@ -654,7 +672,12 @@ def compare(app, con, data):
             basis = price_basis(app, con, batch)          # looked up once for the whole comparison
         filled[fid], info, text = guess_prices(app, con, fid, p or {}, batch, fees_obj, entry, basis)
         notes[fid] = (info, text)
-    out = plain(app.calc.compare(batch, fees_obj, entry, filled, runs=SIM_RUNS, seed=SIM_SEED))
+    extra = {}
+    if SEALED_FORMAT not in filled and price_keys(app, SEALED_FORMAT):
+        # if every format loses, the suggestions try selling sealed at the market price of a box
+        extra[SEALED_FORMAT] = guess_prices(app, con, SEALED_FORMAT, {}, batch, fees_obj, entry)[0]
+    out = plain(app.calc.compare(batch, fees_obj, entry, filled, runs=SIM_RUNS, seed=SIM_SEED,
+                                 suggest_params=extra))
     for r in out.get("results") or [] if isinstance(out, dict) else []:
         if isinstance(r, dict) and r.get("format") in notes:
             _with_basis(r, *notes[r["format"]])

@@ -27,7 +27,7 @@ stream; History of real against predicted. The owner is not a programmer: explai
 ## Commands
 - Start / stop: Desktop "YGOMath" (or `pythonw launch.pyw`), Start menu "Stop YGOMath" (`pythonw launch.pyw --stop`),
   after code changes `pythonw launch.pyw --restart` (ask the owner first: it may be in use on a stream).
-- Tests: `python -m unittest discover -s tests` (230, no internet); `python tests\e2e_check.py` (real server on port
+- Tests: `python -m unittest discover -s tests` (242, no internet); `python tests\e2e_check.py` (real server on port
   5487, throwaway data folder, screenshots to `specs/shots/e2e-*.png`).
 - PC http://127.0.0.1:5480/, phone at https://<MagicDNS name>:5481/ through `tailscale serve` (listener on 127.0.0.1:5481). Test ports 5482-5489.
 

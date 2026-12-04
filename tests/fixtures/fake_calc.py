@@ -108,7 +108,8 @@ def run_format(format_id, params, batch, fees, pull_entry=None, runs=10000, seed
     }
 
 
-def compare(batch, fees, pull_entry=None, params_by_format=None, runs=10000, seed=20261202):
+def compare(batch, fees, pull_entry=None, params_by_format=None, runs=10000, seed=20261202,
+            suggest_params=None):
     results = [run_format(fid, p, batch, fees, pull_entry, runs, seed) for fid, p in (params_by_format or {}).items()]
     ok = [r for r in results if r.get("allowed")]
     best = max(ok, key=lambda r: r["expected"]["net_profit_cents"], default=None)

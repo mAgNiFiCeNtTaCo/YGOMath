@@ -496,6 +496,7 @@
     multi_hit_packs_mean: 'Packs with 2 or more hits per show', avg_packs_per_chase: 'Packs a typical chase buys',
     shipments_mean: 'Shipments per show, on average', kept_packs: 'Packs kept', unsold_packs_mean: 'Packs left unsold, on average',
     expected_packs_to_hit: 'Packs until a hit, on average', per_pack_chance: 'Chance a pack has a hit',
+    boxes: 'Boxes for sale', packs_per_box: 'Packs per box', boxes_sold_mean: 'Boxes sold per show, on average',
     packs_opened: 'Packs opened', cases_opened: 'Cases opened', singles_sold_mean: 'Singles sold per show, on average',
     singles_unsold_mean: 'Singles left unsold, on average', bulk_cards_mean: 'Cards to bulk, on average',
     single_market_value_mean_cents: 'Market value of the cards you list, on average'
@@ -910,6 +911,7 @@
     var rc = resultCard(pr.res);
     if (pr.fresh) { rc.classList.add('reveal'); pr.fresh = false; }
     right.appendChild(rc);
+    if (pr.res && pr.res.guide) right.appendChild(guideCard(pr.res.guide));
     var err = el('p', { class: 'err', role: 'alert' });
     var start = el('button', { class: 'btn go big', type: 'button', text: 'Start a live session with this plan', onclick: function () {
       start.disabled = true;
@@ -1127,10 +1129,54 @@
     });
     if (compareState.out) drawCompare(out, batch);
   }
+  // How to run a pack or type break: the money of one slot and the steps, as the maths module wrote them
+  function guideCard(g) {
+    var tb = el('tbody');
+    (g.rows || []).forEach(function (row) {
+      var v = row.text != null ? row.text : (isNum(row.cents) ? money(row.cents) : 'none found');
+      tb.appendChild(tr(row.label, v, row.total ? 'head' : ''));
+    });
+    var ol = el('ol', { class: 'steps' });
+    (g.steps || []).forEach(function (s) { ol.appendChild(el('li', { text: s })); });
+    return el('div', { class: 'card guide' },
+      el('h3', { text: g.title || 'How to run this break' }),
+      el('h4', { text: 'The money of one ' + (g.unit || 'slot') + ', at the typical price' }),
+      el('table', { class: 'tbl money' }, tb),
+      el('h4', { text: 'Step by step' }), ol,
+      el('p', { class: 'help', text: 'Whatnot can change its rules: read its Card Breaks Policy before your first break.' }));
+  }
+  // A suggestion's new prices go into that format's numbers on Plan, as if typed there
+  function tryOnPlan(it, batch) {
+    var f = formats().filter(function (x) { return x.id === it.format; })[0];
+    if (!f) return;
+    var saved = store('form.' + f.id) || {};
+    (f.params || []).forEach(function (p) {
+      var price = /_(low|typical|high)_cents$/.test(p.key), share = /^sell_(low|typical|high)_bps$/.test(p.key);
+      if (!(price || share) || !it.params || it.params[p.key] == null) return;
+      saved[p.key] = (TYPES[p.type] || TYPES.float).show(it.params[p.key]);
+    });
+    store('form.' + f.id, saved);
+    S.plan.batchId = batch.id; S.plan.formatId = f.id; store('plan.format', f.id); S.plan.result = null;
+    toast('The suggested prices are in your Plan numbers. Press "Work it out".');
+    go('plan');
+  }
+  function suggestCard(sg, batch) {
+    var list = el('div', { class: 'sugs' });
+    (sg.items || []).forEach(function (it) {
+      list.appendChild(el('div', { class: 'sug' + (it.expected_cents >= 0 ? ' ok' : '') },
+        el('p', { text: it.text }),
+        el('button', { class: 'btn small', type: 'button', text: 'Try it on Plan', onclick: function () { tryOnPlan(it, batch); } })));
+    });
+    return el('div', { class: 'card suggest' },
+      el('h3', { text: 'Every format loses money: what could help' }),
+      el('p', { text: sg.note || '' }), list,
+      el('p', { class: 'help', text: 'Each idea is worked out with the same maths as the cards below. A higher price only helps if buyers really pay it.' }));
+  }
   function drawCompare(out, batch) {
     clear(out);
     var d = compareState.out || {}, results = Array.isArray(d.results) ? d.results : [];
     if (!results.length) { out.appendChild(el('p', { class: 'muted', text: 'Nothing to compare yet.' })); return; }
+    if (d.suggestions && d.suggestions.all_lose) out.appendChild(suggestCard(d.suggestions, batch));
     var grid = el('div', { class: 'grid' });
     results.forEach(function (r) {
       if (!r) return;
