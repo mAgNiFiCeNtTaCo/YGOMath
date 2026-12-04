@@ -81,9 +81,32 @@ On **Live**, start a session from your plan, then:
   The break-even here is a share of market: "singles must sell for 90% of market" means at less than that, the
   average show loses money. The sale share (70 / 85 / 100% of market) is a starting guess: change it to what your
   singles really go for.
+- **Bundles / mixed lots:** several sealed packs sold as one listing, for example 3 packs for one bid. One
+  order per lot, so Whatnot's $0.30 per order is paid once for the whole lot. A lot can also mix packs of your
+  other batches (**Packs of your other batches per lot**: type how many of each). Every lot holds the same packs;
+  write what is in it in the listing. Mixing doesn't make a pack worth more: a lot only does as well as the packs
+  in it, at the price buyers pay for them together.
 - **Giveaways:** the prize plus the shipping label (Whatnot charges no fee, but you pay the label, unless the
   winner also bought and it ships in their package).
 - **Pack battles** and **hit-or-refund** offers are greyed out: Whatnot's rules don't allow them.
+
+## Find a format and Hold or sell (Compare tab)
+- **Find a format** tries about 20 ways to sell the batch and lists the best by profit per pack: single packs at
+  several prices, bundles of 2, 3, 5 and 10 packs, lots mixed with each of your other batches, pack breaks, rip and
+  sell singles, and sealed boxes. Prices go from the market price of a pack up to 150% of it (the top of the
+  starting guess), never higher; with no market price saved, your cost per pack stands in, and it says so.
+  **Try it on Plan** puts all of that idea's numbers into the Plan form, ready to work out. When nothing reaches
+  break-even, it says so instead of making one up.
+- **Hold or sell?** says whether a box of this set is likely to be worth more in 3, 6, 9 or 12 months. The first
+  time, press **Learn from price history**: YGOMath downloads one TCGCSV price archive per month since February
+  2024 (about 140 MB in all, a few minutes, each archive only once) and after that checks once a day for a new
+  month, so it keeps learning by itself. It compares your set with how boxes of the same kind of set moved before:
+  **core booster sets** (they mostly got cheaper) or **special sets** like Rarity Collection, Battles of Legend and
+  Legendary Duelists (they mostly gained). Each wait shows the middle case, the range and how many past cases it
+  rests on, plus what selling the batch sealed would make now and after the best wait. It only says "hold" or
+  "sell" for a wait length where its own check on past prices was right at least 55% of the time; otherwise it
+  says there's no clear answer. It's a guide from the past, not a promise: a reprint or a ban list can move any
+  set. The portable zip can't open the archives (they need the py7zr package), so this card says so there.
 
 ## What a "hit" is
 Pick **Ultra and up**, **Secret and up**, or **Chase only** (Starlight, Collector's, Quarter Century, Platinum,

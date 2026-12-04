@@ -121,6 +121,21 @@ packs", and rare tiers (Starlight, Collector's) as a per-pack chance.
 Live check on 2026-12-02 (TCGCSV): Beyond the Brave booster box market **$50.21**, pack **$2.20**; Glorious
 Victors box $56.11 (pre-order, unreliable).
 
+**Price history for Hold or sell (read 2026-12-03).** TCGCSV's daily archives
+(`https://tcgcsv.com/archive/tcgplayer/prices-YYYY-MM-DD.ppmd.7z`, since 2024-02-08, [FAQ](https://tcgcsv.com/faq):
+"Please do not download an archive again once you have it") hold prices only; product names come from each set's
+`/products` list. YGOMath keeps one archive a month (35 so far, 2024-02-08 to 2026-12-01, about 4 MB each) and
+the booster box market price of 86 booster sets published since 2020: 7,442 cases of "box price h months later /
+price then" for h = 3, 6, 9, 12. What the history showed (box market prices, TCGplayer, these 35 months):
+- Core booster sets (46 sets): 12 months later the box was higher in 36% of cases, middle case -6%.
+- Special sets (36 sets: Rarity Collection, Battles of Legend, Legendary Duelists, 25th Anniversary reprints, Maze
+  sets and similar): higher in 66% of cases, middle case +9%.
+- Set age and the price trend of the 3 or 6 months before predicted nothing (walk-forward check, no better than a
+  coin toss), so they aren't used.
+- Walk-forward check of "same kind of set": right 56% / 59% / 60% / 63% of the time at 3 / 6 / 9 / 12 months
+  (2,055 / 1,632 / 1,207 / 781 cases), against 50% / 47% / 44% / 42% without the kind of set.
+This is one market period (2024 to 2026) and one price source; it says nothing about reprints or ban lists ahead.
+
 **What packs really sell for on Whatnot: no Yu-Gi-Oh data exists publicly.** Defaults are labelled guesses
 from sports and Pokemon break guides ([pregradecards](https://pregradecards.com/blog/how-to-buy-cards-whatnot-2026-live-breaks-avoid-scams):
 spots total 1.3 to 1.5x box cost; [grand-screen](https://grand-screen.com/tools/break-slot-value-calculator/):

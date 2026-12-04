@@ -266,6 +266,38 @@
       return f;
     }
 
+    if (type === 'mix') {
+      var have = {};
+      (Array.isArray(raw) ? raw : []).forEach(function (m) { if (m && m.batch_id != null) have[String(m.batch_id)] = m.packs; });
+      var others = batches().filter(function (b) { return !ctx || String(b.id) !== String(ctx.batchId); });
+      var rows = el('div', { class: 'mixrows' }), ins = [];
+      others.forEach(function (b) {
+        var inp = el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', value: have[String(b.id)] != null ? String(have[String(b.id)]) : '', placeholder: '0',
+          'aria-label': 'Packs of ' + b.name + ' per lot' });
+        inp.addEventListener('input', good);
+        ins.push({ id: b.id, input: inp });
+        rows.appendChild(el('div', { class: 'mixrow' }, el('span', { text: b.name + ' (' + num(b.packs_left) + ' packs left)' }), inp));
+      });
+      if (!others.length) rows.appendChild(el('p', { class: 'help', text: 'You have no other batches to mix in.' }));
+      add(wrap, [el('span', { class: 'label', text: p.label }), rows, help, err]);
+      f.raw = function () {
+        return ins.filter(function (x) { return x.input.value.trim() !== ''; }).map(function (x) { return { batch_id: x.id, packs: x.input.value.trim() }; });
+      };
+      f.read = function () {
+        var out = [];
+        for (var i = 0; i < ins.length; i++) {
+          var t = ins[i].input.value.trim();
+          if (t === '') continue;
+          var r = parseWhole(t);
+          if (r.msg) return fail(r.msg);
+          if (r.value > 0) out.push({ batch_id: ins[i].id, packs: r.value });
+        }
+        good();
+        return { ok: true, value: out };
+      };
+      return f;
+    }
+
     if (type === 'list' || type === 'multi' || type === 'rarities' || Array.isArray(p.default) || p.key === 'hit_rarities') {
       var opts = (ctx && ctx.rarities && ctx.rarities.length ? ctx.rarities : (p.choices || [])).slice();
       var picked = Array.isArray(raw) ? raw : (Array.isArray(p.default) ? p.default : []);
@@ -873,7 +905,7 @@
     loadRates(batch.set_code).then(function (rates) {
       if (S.tab !== 'plan' || want !== S.plan.batchId + '|' + S.plan.formatId) return;
       clear(formCard).appendChild(el('span', { class: 'label', text: '3. Your numbers for ' + format.name }));
-      var form = buildForm(format, { rarities: rarityNames(rates) });
+      var form = buildForm(format, { rarities: rarityNames(rates), batchId: batch.id });
       S.plan.form = form;
       var hint = el('div');
       formCard.appendChild(hint);
@@ -1088,6 +1120,8 @@
     card.appendChild(err);
     card.appendChild(btn);
     root.appendChild(out);
+    root.appendChild(findCard(batch));
+    root.appendChild(holdCard(batch));
 
     loadRates(batch.set_code).then(function (rates) {
       if (S.tab !== 'compare') return;
@@ -1103,7 +1137,7 @@
         store('compare.ticked', kept);
       }
       formats().filter(function (f) { return f.allowed !== false; }).forEach(function (f) {
-        var has = !!store('form.' + f.id), read = buildForm(f, { rarities: rarityNames(rates) }).read();
+        var has = !!store('form.' + f.id), read = buildForm(f, { rarities: rarityNames(rates), batchId: batch.id }).read();
         var on = read.ok && (Array.isArray(ticked) ? ticked.indexOf(f.id) !== -1 : true);
         var cb = el('input', { type: 'checkbox', checked: on, disabled: !read.ok, onchange: saveTicks });
         if (read.ok) ready.push({ f: f, cb: cb, params: read.params });
@@ -1146,18 +1180,21 @@
       el('p', { class: 'help', text: 'Whatnot can change its rules: read its Card Breaks Policy before your first break.' }));
   }
   // A suggestion's new prices go into that format's numbers on Plan, as if typed there
-  function tryOnPlan(it, batch) {
+  function tryOnPlan(it, batch, every) {
     var f = formats().filter(function (x) { return x.id === it.format; })[0];
     if (!f) return;
     var saved = store('form.' + f.id) || {};
     (f.params || []).forEach(function (p) {
       var price = /_(low|typical|high)_cents$/.test(p.key), share = /^sell_(low|typical|high)_bps$/.test(p.key);
-      if (!(price || share) || !it.params || it.params[p.key] == null) return;
-      saved[p.key] = (TYPES[p.type] || TYPES.float).show(it.params[p.key]);
+      if (!(price || share || every) || !it.params || it.params[p.key] == null) return;
+      var v = it.params[p.key];
+      if (p.type === 'mix') saved[p.key] = (v || []).map(function (m) { return { batch_id: m.batch_id, packs: String(m.packs) }; });
+      else if (p.type === 'choice' || p.type === 'bool' || p.type === 'rarities' || Array.isArray(v)) saved[p.key] = v;
+      else saved[p.key] = (TYPES[p.type] || TYPES.float).show(v);
     });
     store('form.' + f.id, saved);
     S.plan.batchId = batch.id; S.plan.formatId = f.id; store('plan.format', f.id); S.plan.result = null;
-    toast('The suggested prices are in your Plan numbers. Press "Work it out".');
+    toast(every ? 'The idea\'s numbers are in your Plan form. Press "Work it out".' : 'The suggested prices are in your Plan numbers. Press "Work it out".');
     go('plan');
   }
   function suggestCard(sg, batch) {
@@ -1172,6 +1209,112 @@
       el('p', { text: sg.note || '' }), list,
       el('p', { class: 'help', text: 'Each idea is worked out with the same maths as the cards below. A higher price only helps if buyers really pay it.' }));
   }
+  // Format finder: many formats, sizes, prices and mixes tried at realistic prices, best per pack first
+  var findState = { key: null, out: null };
+  function findCard(batch) {
+    var body = el('div'), err = el('p', { class: 'err', role: 'alert' });
+    var btn = el('button', { class: 'btn', type: 'button', text: 'Find a format' });
+    function draw(d) {
+      clear(body);
+      body.appendChild(el('p', { text: d.note || '' }));
+      var list = el('div', { class: 'sugs' });
+      (d.items || []).forEach(function (it) {
+        list.appendChild(el('div', { class: 'sug' + (it.per_pack_cents >= 0 ? ' ok' : '') },
+          el('p', { text: it.text }),
+          el('button', { class: 'btn small', type: 'button', text: 'Try it on Plan', onclick: function () { tryOnPlan(it, batch, true); } })));
+      });
+      body.appendChild(list);
+      body.appendChild(el('p', { class: 'help', text: d.price_cap || '' }));
+    }
+    btn.onclick = function () {
+      err.textContent = ''; btn.disabled = true; btn.textContent = 'Trying formats…';
+      api('POST', '/api/find', { batch_id: batch.id }).then(function (d) {
+        findState = { key: batch.id, out: d }; draw(d);
+      }, function (e) { err.textContent = errText(e); }).then(function () { btn.disabled = false; btn.textContent = 'Find a format'; });
+    };
+    if (findState.key === batch.id && findState.out) draw(findState.out);
+    return el('div', { class: 'card suggest' },
+      el('h3', { text: 'Find a format' }),
+      el('p', { class: 'muted', text: 'Tries single packs, bundles of 2 to 10 packs, lots mixed with your other batches, pack breaks, singles and sealed, at prices from the market price up to the starting-guess top. Shows the best per pack.' }),
+      btn, err, body);
+  }
+
+  // Hold or sell: how boxes like this set moved in price before, learned from TCGCSV's monthly price archives
+  var holdState = { key: null, out: null, timer: null };
+  function holdCard(batch) {
+    var body = el('div'), err = el('p', { class: 'err', role: 'alert' });
+    var btn = el('button', { class: 'btn', type: 'button', text: 'Hold or sell?' });
+    var card = el('div', { class: 'card hold' }, el('h3', { text: 'Hold or sell?' }),
+      el('p', { class: 'muted', text: 'Would this box likely be worth more in 3 to 12 months? Compared with how boxes of the same kind of set moved before, from monthly prices since February 2024.' }),
+      btn, err, body);
+    function learnBox(d) {
+      var pr = d.progress || {}, st = d.status || {};
+      if (!d.can_read_archives) return el('p', { class: 'err', text: 'This copy of YGOMath can\'t open the price archives (the py7zr add-on is missing), so it can\'t learn the history.' });
+      var running = pr.state === 'running';
+      var lb = el('button', { class: 'btn primary', type: 'button', text: running ? 'Learning…' : 'Learn from price history', disabled: running });
+      lb.onclick = function () {
+        lb.disabled = true;
+        api('POST', '/api/history/learn', {}).then(function (v) { clear(body).appendChild(learnBox(v)); poll(); }, function (e) { err.textContent = errText(e); lb.disabled = false; });
+      };
+      return el('div', {},
+        el('p', { text: running ? (pr.step || 'Working') + (pr.total ? ' (' + pr.done + ' of ' + pr.total + ')' : '') + '. This takes a few minutes the first time.'
+          : 'The price history isn\'t learned yet. YGOMath downloads one TCGCSV price archive per month since February 2024 (about 4 MB each, 140 MB in all, kept on this PC and never downloaded twice), then checks once a day for a new month.' }),
+        pr.state === 'error' ? el('p', { class: 'err', text: 'The last try stopped: ' + clean(pr.error || '') }) : null,
+        st.archives ? el('p', { class: 'help', text: 'So far: ' + st.archives + ' months, ' + st.sets + ' sets.' }) : null,
+        lb);
+    }
+    function poll() {
+      if (holdState.timer) clearTimeout(holdState.timer);
+      holdState.timer = setTimeout(function () {
+        if (S.tab !== 'compare') return;
+        api('GET', '/api/history').then(function (v) {
+          if ((v.progress || {}).state === 'running') { clear(body).appendChild(learnBox(v)); poll(); }
+          else ask();
+        }, function () { poll(); });
+      }, 3000);
+    }
+    function sealedRow(label, s) {
+      if (!s) return null;
+      return tr(label, money(s.expected_cents) + ' (range ' + money(s.p10_cents) + ' to ' + money(s.p90_cents) + ', ' + pctChance(s.p_loss) + ' chance of a loss)');
+    }
+    function draw(d) {
+      clear(body);
+      if (!d.learned) { body.appendChild(learnBox(d)); return; }
+      var a = d.advice || {};
+      var tag = a.verdict === 'hold' ? 'Hold about ' + a.best_months + ' months' : a.verdict === 'sell' ? 'Sell or rip soon' : 'No clear answer';
+      body.appendChild(el('p', {}, el('span', { class: 'tag ' + (a.verdict === 'hold' ? 'best' : a.verdict === 'sell' ? 'warn' : 'safe'), text: tag })));
+      body.appendChild(el('p', { text: a.text || '' }));
+      var tb = el('tbody');
+      tb.appendChild(tr('Box price now', money(d.box_now_cents) + ' (' + (d.box_now_from || '') + ')'));
+      tb.appendChild(tr('Compared with', (a.kind === 'special' ? 'Special sets' : 'Core booster sets') + (isNum(a.age_months) ? (a.age_months ? ' (this one is ' + a.age_months + ' month' + (a.age_months === 1 ? '' : 's') + ' old)' : ' (this one is out this month)') : '')));
+      (a.rows || []).forEach(function (r) {
+        tb.appendChild(tr('In ' + r.months + ' months', money(r.price_median_cents) + ' (range ' + money(r.price_low_cents) + ' to ' + money(r.price_high_cents) + '), higher in ' + Math.round(r.share_up_bps / 100) + '% of ' + num(r.cases) + ' cases'));
+      });
+      body.appendChild(el('table', { class: 'tbl' }, tb));
+      if (d.sealed_now || d.sealed_later) {
+        body.appendChild(el('h4', { text: 'Selling it sealed: profit after fees' }));
+        body.appendChild(el('table', { class: 'tbl' }, el('tbody', {},
+          sealedRow('Now', d.sealed_now),
+          sealedRow('In ' + (d.sealed_later || {}).months + ' months', d.sealed_later))));
+      }
+      if (d.sealed_note) body.appendChild(el('p', { class: 'help', text: d.sealed_note }));
+      var h = a.history || {};
+      if (a.tested_out) body.appendChild(el('p', { class: 'help', text: a.tested_out }));
+      body.appendChild(el('p', { class: 'help', text: 'Learned from ' + num(h.sets) + ' booster sets, ' + num(h.cases) + ' past cases, monthly TCGplayer market prices from TCGCSV, ' + (h.from || '') + ' to ' + (h.to || '') + '. Waiting ties up your money, and "Find a format" above shows what ripping makes now.' }));
+    }
+    function ask() {
+      err.textContent = ''; btn.disabled = true;
+      api('POST', '/api/hold', { batch_id: batch.id }).then(function (d) {
+        holdState.key = batch.id; holdState.out = d; draw(d);
+        if (!d.learned && (d.progress || {}).state === 'running') poll();
+      }, function (e) { err.textContent = errText(e); }).then(function () { btn.disabled = false; });
+    }
+    btn.onclick = ask;
+    if (holdState.key === batch.id && holdState.out) draw(holdState.out);
+    return card;
+  }
+  function pctChance(p) { return isNum(p) ? trimZeros((p * 100).toFixed(p < 0.1 && p > 0 ? 1 : 0)) + '%' : '?'; }
+
   function drawCompare(out, batch) {
     clear(out);
     var d = compareState.out || {}, results = Array.isArray(d.results) ? d.results : [];

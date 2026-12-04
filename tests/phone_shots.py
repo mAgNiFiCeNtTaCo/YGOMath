@@ -4,7 +4,8 @@
 
 Starts the server on test port 5488 with a throwaway data folder (card art copied from specs/shots/art-cache, which
 tests\\e2e_check.py fills), adds a batch, works out a plan, opens a live session, taps a hit, and saves
-specs/shots/phone-*.png. Standard library only (a tiny WebSocket client below). Never touches data/.
+specs/shots/phone-*.png. Standard library only (a tiny WebSocket client below). Never changes data/: the learned
+price history (data/history/history.db, public TCGCSV prices only) is copied in when there is one.
 """
 import base64
 import http.client
@@ -104,6 +105,10 @@ def main():
     prof = Path(tempfile.mkdtemp(prefix="ygomath-edge-"))
     if (SHOTS / "art-cache").is_dir():
         shutil.copytree(SHOTS / "art-cache", data / "art", dirs_exist_ok=True)
+    learned = ROOT / "data" / "history" / "history.db"
+    if learned.is_file():
+        (data / "history").mkdir()
+        shutil.copy2(learned, data / "history" / "history.db")
     srv = subprocess.Popen([sys.executable, "-m", "ygomath.server", "--port", str(PORT), "--no-phone", "--data", str(data)],
                            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     edge = None
@@ -117,6 +122,8 @@ def main():
         call("PUT", "/api/prices/manual", {"set_code": "BETB", "kind": "box", "market_cents": 5021})
         st, b = call("POST", "/api/batches", {"name": "Beyond the Brave", "set_code": "BETB", "kind": "box", "quantity": 2,
                                               "packs_per_unit": 24, "price_paid_cents": 10000, "tax_paid_cents": 826})
+        call("POST", "/api/batches", {"name": "Glorious Victors", "set_code": "GLVI", "kind": "box", "quantity": 1,
+                                      "packs_per_unit": 24, "price_paid_cents": 6000, "tax_paid_cents": 0})
         st, sess = call("POST", "/api/sessions", {"batch_id": b["id"], "format": "single_packs",
                                                   "params": {"price_typical_cents": 400}})
         for ev in ({"type": "sale", "price_cents": 450, "new_buyer": True, "packs": 1},
@@ -184,6 +191,16 @@ def main():
         js("[...document.querySelectorAll('button')].find(b => /compare/i.test(b.textContent))?.click()")
         time.sleep(6)
         shot("compare")
+        js("[...document.querySelectorAll('button')].find(b => b.textContent === 'Find a format').click()")
+        time.sleep(6)
+        js("[...document.querySelectorAll('button')].find(b => b.textContent === 'Hold or sell?').click()")
+        time.sleep(4)
+        js("document.querySelector('.card.hold').scrollIntoView()")
+        time.sleep(0.4)
+        shot("hold")
+        js("[...document.querySelectorAll('h3')].find(h => h.textContent === 'Find a format').scrollIntoView()")
+        time.sleep(0.4)
+        shot("find")
         return 0
     finally:
         if edge:

@@ -150,6 +150,31 @@ price (`box_price_low/typical/high_cents`; the spec's `price_guess_bps` [9000, 1
 on the price of a box; the server prices it from the box market, never from single-pack sales). Product cost =
 boxes sold x packs per box x cost per pack. Refused for loose packs (packs_per_unit < 2).
 
+Bundles / mixed lots (`bundles`, added 2026-12-03): `packs_per_lot` of this batch plus `mix` = [{"batch_id",
+"packs"}] of the owner's other batches (param type `mix`, at most 5 batches, each once) in every lot; `lots`
+(empty = as many as the packs allow); auction or bin; triangular `lot_price_*_cents`; one order per lot. The other
+batches come in `batch["mix_batches"]` = {id: batch view} (the server adds the ones the mix names). Lot cost = the
+sum of each part's cost per pack x packs; packs used = lots sold x packs per lot.
+
+`find_formats(batch, fees, pull_entry, market, runs=2000, seed) -> {"tried", "note", "price_cap", "market_known",
+"items": [{"format", "label", "params", "words", "text", "expected_cents", "per_pack_cents", "packs_used",
+"p_loss", "p10_cents", "p90_cents", "break_even", "mix_note"}]}`: market = {"pack_cents", "box_cents", "others":
+{batch_id: market cents per pack}}. Candidates: single packs at the 4 guess shares, bundles of 2/3/5/10 at
+130/150%, pack break at 100/130/150%, rip singles at 85/100% of market, sealed at 100/110% of the box, mixed lots
+1+1, 2+1, 1+2 with every other batch at 130%; all priced from the market per pack (cost when unknown), never above
+the guess top. Ranked by profit per pack, at most 2 per format, 6 in all.
+
+`learn_hold(sets, as_of) -> model` and `hold_advice(model, code, kind, price_now_cents, today, set_name,
+published) -> {"verdict": "hold"|"sell"|"unclear", "best_months", "text", "rows": [{"months", "median_bps",
+"low_bps", "high_bps", "share_up_bps", "cases", "sets", "trusted", "price_low/median/high_cents", "backtest",
+"text"}], "kind", "kind_words", "age_months", "price_now_cents", "set_in_history", "tested_out", "history"}`.
+A case = (set, kind, month, h, box price h months later / price then) for h in 3/6/9/12, from the release month on.
+Matched by kind of set only (core / special); set age and the 3- and 6-month trend were tested on the history and
+predicted nothing. The set itself is left out. Backtest: walk-forward (only cases whose outcome was known by the
+case's month, other sets, same kind, at least 20); a wait length is `trusted` at >= 55% right on >= 200 cases.
+"hold" = a trusted wait with middle case >= +5% and >= 60% higher; "sell" = every trusted wait lower in the middle
+case and < 50% higher; else "unclear".
+
 Pack and type breaks carry `guide` = `{"title", "unit": "slot"|"spot", "rows": [{"label", "cents"} or {"label",
 "text"}, "total"?], "steps": [str]}`: the money of one slot/spot at the typical price (fees averaged over a
 buyer's first and later orders) and the steps with this rip's numbers.
@@ -231,6 +256,20 @@ purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4
 - Settings: fee fields with source link + date; red banner when fees are older than fee_check_days; "I checked the
   fees today" button; price list with dates and manual entry; pull rates per set with source/confirmed flags.
 - Read the `dataviz` skill before drawing the chart.
+
+## Added 2026-12-03 (late): format finder, price history, Hold or sell
+- `POST /api/find` {batch_id} -> calc.find_formats (the owner's other batches with packs left go in for mixed lots;
+  market prices from the price basis, history=False).
+- `GET /api/history` -> {status: {learned, archives, sets, updated_at}, progress: {state, step, done, total, error,
+  finished_at}, can_read_archives}; `POST /api/history/learn` starts the background run (refused when py7zr is
+  missing); after the first run it checks once a day for a new month.
+- `POST /api/hold` {batch_id} -> {learned, advice (calc.hold_advice), box_now_cents, box_now_from, sealed_now,
+  sealed_later: {expected_cents, per_pack_cents, p10_cents, p90_cents, p_loss, summary, params, months}} or
+  {learned: false, status, progress, can_read_archives}. The box price now is today's market box price, else the
+  history's last month.
+- `ygomath/history.py`: `data/history/archives/prices-YYYY-MM-DD.ppmd.7z` (one per month since 2024-02-08, each
+  downloaded once, kept) and `data/history/history.db` (groups, products = sealed box/pack/case names from each set's
+  products list, points = monthly market cents, read_days). Booster sets published since 2020-01-01, by name.
 
 ## Added 2026-12-03 (evening)
 - Phone: `tailscale serve --https=5481` forwards to a listener on 127.0.0.1:5481; only the MagicDNS host and its https origin are accepted, cookies are Secure.

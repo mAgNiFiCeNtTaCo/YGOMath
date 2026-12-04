@@ -163,6 +163,13 @@ details.more > summary { cursor: pointer; font-weight: 600; min-height: 44px; di
 .tag { font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 999px; }
 .tag.best { background: var(--gold); color: #17120a; }
 .tag.safe { background: #cfe3fb; color: #0b1a2c; }
+.tag.warn { background: #f6c9c4; color: #2c0d0b; }
+.mixrows { display: grid; gap: 6px; margin: 6px 0; }
+.mixrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mixrow input { width: 5.5em; text-align: right; }
+.hold h4 { margin: 14px 0 6px; }
+.hold .tbl td { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.hold .tbl th { width: 34%; }
 
 /* chart */
 .chart svg { display: block; width: 100%; height: auto; max-width: 560px; margin: 0 auto; }

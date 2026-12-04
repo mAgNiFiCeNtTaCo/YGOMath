@@ -42,6 +42,7 @@ Needs only Python 3.14. Nothing else is installed.
 - `ygomath/calc.py`: all the maths (fees, pull model, every format, the 10,000-run simulation). Money is whole
   cents everywhere.
 - `ygomath/server.py`, `db.py`, `prices.py`, `pullrates.py`: the server, the database, prices, pull rates.
+  `history.py`: the monthly price archives behind **Hold or sell** (kept in `data/history/`).
 - `ygomath/defaults.json`: fee defaults, each with its source and the date it was read.
   `ygomath/pull_rates.json`: pull rates per set, each with its source.
 - `web/`: the page and the home-screen app files (`manifest.webmanifest`, `sw.js`, icons drawn by

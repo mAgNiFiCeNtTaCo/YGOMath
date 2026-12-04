@@ -293,8 +293,9 @@ def batch_cost(price_paid_cents, tax_paid_cents, shipping_in_cents, quantity, pa
     }
 
 
-def _batch_ctx(batch):
-    """Pull what the formats need out of a batch dict: exact cost per pack, packs available, names."""
+def _batch_ctx(batch, mix=True):
+    """Pull what the formats need out of a batch dict: exact cost per pack, packs available, names.
+    batch["mix_batches"] = {id: batch dict} are the owner's other batches a mixed lot may use."""
     if not isinstance(batch, dict):
         raise ValidationError("Pick a batch first.", "batch_id")
     if batch.get("price_paid_cents") is not None and batch.get("quantity") is not None:
@@ -324,6 +325,9 @@ def _batch_ctx(batch):
         "packs_per_unit": ppu if isinstance(ppu, int) and not isinstance(ppu, bool) and ppu >= 1 else None,
         "name": str(batch.get("name") or batch.get("set_code") or "this batch"),
         "kind": batch.get("kind") if batch.get("kind") in ("pack", "box", "case") else None,
+        "id": batch.get("id"),
+        "mix": ({_whole(k, "Batch", "mix"): _batch_ctx(b, mix=False)
+                 for k, b in (batch.get("mix_batches") or {}).items() if isinstance(b, dict)} if mix else {}),
     }
 
 
@@ -836,6 +840,26 @@ def _formats():
                 "not a cost.", "bps", 10000, 0, 10000),
              per_buyer("boxes_per_buyer", "Boxes"),
              *_extras()]},
+        {"id": "bundles", "name": "Bundles / mixed lots", "allowed": True,
+         "summary": "Several sealed packs sold as one listing, from this batch alone or mixed with packs of your other "
+                    "batches (say what is in a lot in the listing). One order a lot, so Whatnot's fixed fee per order "
+                    "is paid once for the whole lot.",
+         "unit": "per lot",
+         "params": [
+             _p("packs_per_lot", "Packs of this batch per lot", "How many of this batch's packs go in one lot. "
+                "0 is allowed when the lot is made only of other batches.", "int", 3, 0, MAX_PACKS),
+             _p("mix", "Packs of your other batches per lot", "Mix in packs of other batches you own, for example "
+                "2 of this set + 1 of another in every lot. Every lot holds the same packs, written in the listing "
+                "(not a random mystery lot). Leave empty for lots of this batch only.", "mix", []),
+             _p("lots", "Lots to sell", "Leave empty for as many lots as your packs allow.", "int", None, 1,
+                MAX_PACKS),
+             _p("mode", "How you sell", "auction: every lot goes to the highest bid. bin (buy it now): a fixed price, "
+                "and some lots may not sell.", "choice", "auction", choices=["auction", "bin"]),
+             *_price_params("lot_price", "lot"),
+             _p("sell_through_bps", "Lots that sell (buy it now)", "Chance that a listed lot sells. Unsold lots stay "
+                "yours sealed and are not a cost. Ignored for auctions.", "bps", 10000, 0, 10000),
+             per_buyer("lots_per_buyer", "Lots"),
+             *_extras()]},
         {"id": "giveaway_plan", "name": "Giveaways", "allowed": True,
          "summary": "What a number of giveaways costs you: prize, label and supplies. Whatnot charges no "
                     "fees on a giveaway, but you pay the label.",
@@ -909,6 +933,8 @@ def _clean(spec, params):
             v = _prob(v, label, key, open_interval=True)
         elif typ == "decimal":
             v = _decimal(v, label, key, minimum=p["min"] or 0.0, maximum=p["max"] or 1000.0)
+        elif typ == "mix":
+            v = _mix_list(v, label, key)
         elif typ == "rarities":
             if isinstance(v, str):
                 v = [v]
@@ -916,6 +942,29 @@ def _clean(spec, params):
                 raise ValidationError(f"{label} must be a list of rarity names.", key)
             v = [x for x in v if x.strip()]
         out[key] = v
+    return out
+
+
+MAX_MIX = 5                     # other batches in one lot
+
+
+def _mix_list(v, label, key):
+    """[{"batch_id": int, "packs": int}] with at most MAX_MIX batches, each once; packs 0 are dropped."""
+    if not isinstance(v, (list, tuple)):
+        raise ValidationError(f"{label}: send a list of batches and packs.", key)
+    out, seen = [], set()
+    for item in v:
+        if not isinstance(item, dict):
+            raise ValidationError(f"{label}: send a list of batches and packs.", key)
+        bid = _whole(item.get("batch_id"), "Batch", key)
+        packs = _count(item.get("packs"), f"{label}: packs", key, minimum=0, maximum=MAX_PACKS)
+        if bid in seen:
+            raise ValidationError(f"{label}: each batch once.", key)
+        seen.add(bid)
+        if packs:
+            out.append({"batch_id": bid, "packs": packs})
+    if len(out) > MAX_MIX:
+        raise ValidationError(f"{label}: at most {MAX_MIX} other batches.", key)
     return out
 
 
@@ -2060,6 +2109,64 @@ def _units(n, word):
     return f"{n:,} {word}{'es' if word == 'box' and n != 1 else 's' if n != 1 else ''}"
 
 
+def _prep_bundles(out, ctx, f, pull_entry, warnings):
+    own = out["packs_per_lot"]
+    parts = [(ctx, own)] if own else []
+    for m in out["mix"]:
+        other = ctx["mix"].get(m["batch_id"])
+        if other is None:
+            raise ValidationError("A batch in the mix isn't one of your batches (or was deleted).", "mix")
+        if m["batch_id"] == ctx.get("id"):
+            raise ValidationError("This batch is already in the lot: set its packs above instead.", "mix")
+        parts.append((other, m["packs"]))
+    if not parts:
+        raise ValidationError("A lot needs at least one pack.", "packs_per_lot")
+    most = min(c["available"] // k for c, k in parts)
+    if most < 1:
+        short = next(c for c, k in parts if c["available"] < k)
+        raise ValidationError(f"{short['name']} has only {short['available']:,} packs left: fewer per lot.",
+                              "packs_per_lot")
+    if out["lots"] is None:
+        out["lots"] = min(most, MAX_PACKS)
+    if out["lots"] > most:
+        raise ValidationError(f"Lots to sell: your packs make {most:,} lot{'s' if most != 1 else ''}.", "lots")
+    lots = out["lots"]
+    lot_cost = sum(c["cpp"] * k for c, k in parts)
+    lot_packs = sum(k for _, k in parts)
+    low, typ, high = _fill_prices(out, "lot_price", lot_cost, warnings, "lot")
+    auction = out["mode"] == "auction"
+    st = 1.0 if auction else out["sell_through_bps"] / 10000
+    per_buyer, refund_p = out["lots_per_buyer"], out["refund_bps"] / 10000
+    give = _Giveaways(out, ctx, f)
+    draw = _drawer(low, typ, high)
+    promo = out["promo_cents"]
+    ship_cost, sup_cost = f.seller_shipping_cents, f.supplies_cents
+    acc = {"sold": 0, "shipments": 0}
+
+    def sim(rng):
+        n = _binomial(rng, lots, st)
+        fi, la, rf, rl, s = _split_orders(rng, _draw_prices(rng, n, low, draw), per_buyer, refund_p)
+        acc["sold"] += n
+        acc["shipments"] += s
+        return fi, la, rf, rl, (), n * lot_cost, s * ship_cost, s * sup_cost, give.draw(rng), promo, 0, n * lot_packs
+
+    def stats(runs):
+        return {"lots": lots, "packs_per_lot_total": lot_packs, "lot_cost_cents": int(lot_cost + 0.5),
+                "lots_sold_mean": _r(acc["sold"] / runs, 2), "shipments_mean": _r(acc["shipments"] / runs, 2),
+                "lot_contents": ", ".join(f"{k} {c['name']}" for c, k in parts)}
+
+    def exact():
+        return _exact_simple(f, (low, typ, high), lots, st, per_buyer, refund_p, lot_cost, 0.0, 0.0,
+                             give.expected() + promo, cancel=False)
+
+    contents = " + ".join(f"{k} {c['name']}" for c, k in parts)
+    if len(parts) > 1:
+        warnings.append("A mixed lot doesn't change what each pack is worth: it pairs your batches so they sell "
+                        "together. Say exactly what is in a lot in the listing.")
+    return {"sim": sim, "stats": stats, "exact": exact, "typical": typ,
+            "what": f"{lots:,} lot{'s' if lots != 1 else ''} of {contents}", "price_words": f"{fmt_money(typ)} a lot"}
+
+
 def _prep_sell_sealed(out, ctx, f, pull_entry, warnings):
     ppu, word = _sealed_unit(ctx, pull_entry)
     whole = ctx["available"] // ppu
@@ -2297,6 +2404,7 @@ _PREP = {
     "giveaway_plan": _prep_giveaway_plan,
     "rip_singles": _prep_rip_singles,
     "sell_sealed": _prep_sell_sealed,
+    "bundles": _prep_bundles,
 }
 
 
@@ -2371,6 +2479,8 @@ def run_format(format_id, params, batch, fees, pull_entry=None, runs=DEFAULT_RUN
     if format_id == "single_packs":
         name = f"{spec['name']} ({'auction' if out['mode'] == 'auction' else 'buy it now'}), " \
                f"{prep['what']} of {ctx['name']}"
+    if format_id == "bundles":
+        name = f"{spec['name']}, {prep['what']}"
     if format_id == "giveaway_plan":
         summary = (f"Giveaways, {prep['what']}: expected cost {fmt_money(-net)} "
                    f"(range {fmt_money(-sim['p90_cents'])} to {fmt_money(-sim['p10_cents'])}). "
@@ -2425,6 +2535,315 @@ def compare(batch, fees, pull_entry=None, params_by_format=None, runs=DEFAULT_RU
             "lowest_risk": safest["format"] if safest else None,
             "suggestions": _suggestions(batch, fees, pull_entry, params_by_format, results, runs, seed,
                                         suggest_params)}
+
+
+# --------------------------------------------------------------------------- format finder
+
+FIND_RUNS = 2000
+FIND_MAX_ITEMS = 6
+
+
+def _trio(base_cents, share_bps, lo_bps, hi_bps):
+    """(low, typical, high) around base x share: 20 points either side, never outside lo..hi of the base."""
+    ty = max(1, int(base_cents * share_bps / 10000 + 0.5))
+    low = max(1, min(ty, int(base_cents * max(lo_bps, share_bps - 2000) / 10000 + 0.5)))
+    high = max(ty, int(base_cents * min(hi_bps, share_bps + 2000) / 10000 + 0.5))
+    return low, ty, high
+
+
+def find_formats(batch, fees, pull_entry=None, market=None, runs=FIND_RUNS, seed=DEFAULT_SEED):
+    """Try many ways to sell this batch at realistic prices and rank them by profit per pack.
+
+    market = {"pack_cents": market price of one pack or None, "box_cents": of one box or None,
+              "others": {batch_id: market price per pack or None}} (the owner's other batches are
+    batch["mix_batches"]). Prices never go above the high starting guess (150% of the market price per pack by
+    default); without a market price the cost per pack stands in, and the result says so. Every idea is a normal
+    run_format, so "Try it on Plan" gives the same answer with more simulated shows."""
+    market = market or {}
+    ctx = _batch_ctx(batch)
+    if ctx["available"] < 1:
+        raise ValidationError("This batch has no packs left.", "batch_id")
+    lo, ty, hi, _label = _price_guess()
+    m = market.get("pack_cents")
+    known = isinstance(m, int) and m > 0
+    base = m if known else ctx["cpp"]
+    avail = ctx["available"]
+    ppb = (pull_entry or {}).get("packs_per_box")
+    ppb = ppb if isinstance(ppb, int) and not isinstance(ppb, bool) and ppb >= 2 else (ctx["packs_per_unit"] or 24)
+    pct_words = lambda s: f"{s / 100:g}% of {'market' if known else 'your cost'}"  # noqa: E731
+    cands = []
+
+    def add(fid, params, words):
+        cands.append((fid, params, words))
+
+    shares = sorted({lo, (lo + ty) // 2, ty, hi})
+    for s in shares:
+        low, typ, high = _trio(base, s, lo, hi)
+        add("single_packs", {"mode": "auction", "price_low_cents": low, "price_typical_cents": typ,
+                             "price_high_cents": high},
+            f"Single packs by auction at about {fmt_money(typ)} a pack ({pct_words(s)})")
+    for k in (2, 3, 5, 10):
+        if avail >= 2 * k:
+            for s in (ty, hi):
+                low, typ, high = _trio(base * k, s, lo, hi)
+                add("bundles", {"packs_per_lot": k, "mode": "auction", "lot_price_low_cents": low,
+                                "lot_price_typical_cents": typ, "lot_price_high_cents": high},
+                    f"Bundles of {k} packs by auction at about {fmt_money(typ)} a lot ({pct_words(s)})")
+    slots = min(ppb, avail)
+    for s in (lo, ty, hi):
+        low, typ, high = _trio(base, s, lo, hi)
+        add("pack_break", {"slots": slots, "slot_price_low_cents": low, "slot_price_typical_cents": typ,
+                           "slot_price_high_cents": high},
+            f"Pack break of {slots} slots at about {fmt_money(typ)} a slot ({pct_words(s)})")
+    if (pull_entry or {}).get("singles"):
+        for share in (8500, 10000):
+            add("rip_singles", {"sell_low_bps": share - 1500, "sell_typical_bps": share,
+                                "sell_high_bps": share + 1500},
+                f"Rip and sell singles at about {share / 100:g}% of each card's market price")
+    box = market.get("box_cents")
+    box = box if isinstance(box, int) and box > 0 else None
+    if ctx["packs_per_unit"] and ctx["packs_per_unit"] >= 2:
+        box_base = box or base * ppb
+        for s in (10000, 11000):
+            low, typ, high = _trio(box_base, s, 9000, 11000)
+            add("sell_sealed", {"box_price_low_cents": low, "box_price_typical_cents": typ,
+                                "box_price_high_cents": high},
+                f"Sell sealed boxes at about {fmt_money(typ)} a box ({s / 100:g}% of "
+                f"{'the box market price' if box else 'a box at ' + ('market' if known else 'your cost')})")
+    others = market.get("others") or {}
+    for bid, oc in ctx["mix"].items():
+        if oc["available"] < 1 or bid == ctx.get("id"):
+            continue
+        om = others.get(bid)
+        o_base = om if isinstance(om, int) and om > 0 else oc["cpp"]
+        for a, b in ((1, 1), (2, 1), (1, 2)):
+            low, typ, high = _trio(base * a + o_base * b, ty, lo, hi)
+            add("bundles", {"packs_per_lot": a, "mix": [{"batch_id": bid, "packs": b}], "mode": "auction",
+                            "lot_price_low_cents": low, "lot_price_typical_cents": typ, "lot_price_high_cents": high},
+                f"Mixed lots of {a} {ctx['name']} + {b} {oc['name']} by auction at about {fmt_money(typ)} a lot "
+                f"({ty / 100:g}% of their market prices)")
+            cands[-1][1]["_mix_note"] = (f"Mixing doesn't make a pack worth more: the lot does well or badly with "
+                                         f"{oc['name']}, which cost you {fmt_money(int(oc['cpp'] + 0.5))} a pack.")
+
+    items = []
+    for fid, params, words in cands:
+        mix_note = params.pop("_mix_note", None)
+        try:
+            r = run_format(fid, params, batch, fees, pull_entry, runs, seed)
+        except ValidationError:
+            continue
+        ex = r["expected"]
+        items.append({"format": fid, "label": _spec(fid)["name"], "params": r["params"], "words": words,
+                      "expected_cents": ex["net_profit_cents"], "per_pack_cents": ex["profit_per_pack_cents"],
+                      "packs_used": ex["packs_used"], "p_loss": r["sim"]["p_loss"],
+                      "p10_cents": r["sim"]["p10_cents"], "p90_cents": r["sim"]["p90_cents"],
+                      "break_even": r["break_even"], "mix_note": mix_note})
+    items.sort(key=lambda i: (-i["per_pack_cents"], -i["expected_cents"]))
+    picked, per_format = [], {}
+    for it in items:                               # the best of each kind first, at most two of one format
+        if per_format.get(it["format"], 0) < 2:
+            per_format[it["format"]] = per_format.get(it["format"], 0) + 1
+            picked.append(it)
+        if len(picked) == FIND_MAX_ITEMS:
+            break
+    for it in picked:
+        it["text"] = (f"{it['words']}: {fmt_money(it['per_pack_cents'])} a pack, {fmt_money(it['expected_cents'])} "
+                      f"expected in all (range {fmt_money(it['p10_cents'])} to {fmt_money(it['p90_cents'])}), "
+                      f"{_fmt_pct(it['p_loss'])} chance of a loss." + (" " + it["mix_note"] if it["mix_note"] else ""))
+    cap = (f"Prices tried: {lo / 100:g}% to {hi / 100:g}% of the market price of a pack ({fmt_money(m)}), the app's "
+           "starting-guess range, never more." if known else
+           f"No market price is saved for this set, so prices are {lo / 100:g}% to {hi / 100:g}% of your cost per "
+           "pack: press Update prices on the Settings tab for real ones.")
+    if not picked:
+        note = "Nothing could be worked out for this batch."
+    elif picked[0]["per_pack_cents"] >= 0:
+        note = (f"Tried {len(items)} ways. The best makes {fmt_money(picked[0]['per_pack_cents'])} a pack on average. "
+                "Still estimates: what buyers pay decides it.")
+    else:
+        note = (f"Tried {len(items)} ways and none reaches break-even at these prices. The closest loses "
+                f"{fmt_money(-picked[0]['per_pack_cents'])} a pack. Holding the product may be worth a look (Hold or "
+                "sell, below).")
+    return {"tried": len(items), "note": note, "price_cap": cap, "items": picked, "market_known": known}
+
+
+# --------------------------------------------------------------------------- hold or sell
+
+HOLD_HORIZONS = (3, 6, 9, 12)                    # months
+HOLD_KIND_WORDS = {"core": "core booster sets",
+                   "special": "special sets (Rarity Collection, Battles of Legend, Legendary Duelists and other "
+                              "reprint or side sets)"}
+HOLD_MIN_TRAIN = 20                              # past cases needed before the backtest makes a call
+HOLD_SKILL_BPS = 5500                            # a wait length is trusted only if the backtest was right this often
+HOLD_SKILL_CASES = 200                           # ...on at least this many cases
+HOLD_UP_BPS = 10500                              # "hold": the middle case at least 5% higher...
+HOLD_SURE_BPS = 6000                             # ...and at least 60% of past cases higher
+HOLD_DOWN_BPS = 10000                            # "sell": at every trusted wait the middle case is lower...
+HOLD_UNSURE_BPS = 5000                           # ...and fewer than half of past cases were higher
+HOLD_TESTED = ("Tested on this history and left out because they predicted nothing (no better than a coin "
+               "toss): how old the set is, and whether its price rose or fell over the 3 or 6 months before.")
+
+
+def _month_no(day):
+    """'2025-03-14' -> a month number (year x 12 + month), or None."""
+    try:
+        return int(str(day)[:4]) * 12 + int(str(day)[5:7]) - 1
+    except (TypeError, ValueError):
+        return None
+
+
+def _monthly(points):
+    """{month number: cents}, the last price seen in each month."""
+    by = {}
+    for day, cents in points or ():
+        m = _month_no(day)
+        if m is not None and isinstance(cents, int) and cents > 0:
+            by[m] = cents
+    return by
+
+
+def _ratio_stats(ratios):
+    n = len(ratios)
+    return {"median_bps": int(_percentile(ratios, 0.5) * 10000 + 0.5),
+            "low_bps": int(_percentile(ratios, 0.1) * 10000 + 0.5),
+            "high_bps": int(_percentile(ratios, 0.9) * 10000 + 0.5),
+            "share_up_bps": int(10000 * sum(1 for r in ratios if r > 1.0) / n + 0.5) if n else 0}
+
+
+def _walk_forward(cases):
+    """Backtest that only uses what was known at the time: a case starting in month m is judged from the cases of
+    OTHER sets of the same kind whose outcome was known by m. The call is "higher" when most of them were higher.
+    Returns {"cases", "right_bps", "said_up", "said_up_right_bps"}; plain_bps = always calling the commoner outcome
+    of all kinds together up to then (the same check without knowing the kind)."""
+    right = total = said_up = said_up_right = plain_right = 0
+    ends = sorted(cases, key=lambda c: c[2] + c[3])          # (si, kind, start month, h, ratio)
+    for si, kind, m, h, ratio in cases:
+        ups = n = all_ups = all_n = 0
+        for sj, kj, mj, hj, rj in ends:
+            if mj + hj > m:
+                break
+            if sj == si:
+                continue
+            all_n += 1
+            all_ups += rj > 1.0
+            if kj == kind:
+                n += 1
+                ups += rj > 1.0
+        if n < HOLD_MIN_TRAIN:
+            continue
+        guess = ups * 2 > n
+        total += 1
+        right += guess == (ratio > 1.0)
+        plain_right += (all_ups * 2 > all_n) == (ratio > 1.0)
+        if guess:
+            said_up += 1
+            said_up_right += ratio > 1.0
+    if not total:
+        return {"cases": 0}
+    return {"cases": total, "right_bps": int(10000 * right / total + 0.5),
+            "plain_bps": int(10000 * plain_right / total + 0.5), "said_up": said_up,
+            "said_up_right_bps": int(10000 * said_up_right / said_up + 0.5) if said_up else None}
+
+
+def learn_hold(sets, as_of=None):
+    """Learn from past box prices how a sealed booster box's price moved 3, 6, 9 and 12 months later.
+
+    sets: [{"code", "name", "published": "YYYY-MM-DD", "kind": "core" | "special", "points": [("YYYY-MM-DD", cents)]}]
+    (monthly TCGCSV market prices, history.series). A case = one set at one month after its release, and its box
+    price h months later divided by its price then. The past cases are grouped by kind of set, the one thing that
+    predicted anything in this history (HOLD_TESTED). The backtest is walk-forward: every case is judged only from
+    cases whose outcome was already known, so it shows how the advice would really have done."""
+    clean, cases = [], []
+    for s in sets or ():
+        pub = _month_no(s.get("published"))
+        by = _monthly(s.get("points"))
+        kind = s.get("kind") if s.get("kind") in HOLD_KIND_WORDS else "core"
+        if pub is None or len(by) < 2:
+            continue
+        si = len(clean)
+        clean.append({"code": s.get("code") or "", "name": s.get("name") or "", "published": s.get("published"),
+                      "kind": kind, "months": len(by)})
+        for m, price in by.items():
+            if m < pub:
+                continue                                   # presale prices aren't a guide
+            for h in HOLD_HORIZONS:
+                later = by.get(m + h)
+                if later:
+                    cases.append((si, kind, m, h, later / price))
+    backtest = {}
+    for h in HOLD_HORIZONS:
+        bt = _walk_forward([c for c in cases if c[3] == h])
+        bt["trusted"] = bool(bt.get("cases", 0) >= HOLD_SKILL_CASES and bt.get("right_bps", 0) >= HOLD_SKILL_BPS)
+        backtest[h] = bt
+    days = sorted({day for s in sets or () for day, _ in s.get("points") or ()})
+    return {"as_of": as_of, "sets": clean, "cases": cases, "case_count": len(cases), "set_count": len(clean),
+            "from_day": days[0] if days else None, "to_day": days[-1] if days else None, "backtest": backtest,
+            "tested_out": HOLD_TESTED}
+
+
+def hold_advice(model, code, kind, price_now_cents, today=None, set_name=None, published=None):
+    """Hold or sell, for one set: how boxes of the same kind of set moved 3, 6, 9 and 12 months later, and what
+    that would make this box worth. A guide from the past, never a promise: every line has its range and count.
+    The set's own past is left out of the cases it is judged on. A firm call is made only at wait lengths where
+    the walk-forward backtest was right at least HOLD_SKILL_BPS of the time."""
+    if not model or not model.get("cases"):
+        raise ValidationError("No price history has been learned yet.", "history")
+    price = _cents(price_now_cents, "Box price now", "price_now_cents", minimum=1)
+    kind = kind if kind in HOLD_KIND_WORDS else "core"
+    leave = next((i for i, s in enumerate(model["sets"]) if code and s["code"] == code), None)
+    like = HOLD_KIND_WORDS[kind]
+    rows = []
+    for h in HOLD_HORIZONS:
+        found = [(si, r) for si, k, _m, hh, r in model["cases"] if hh == h and k == kind and si != leave]
+        ratios = sorted(r for _si, r in found)
+        if len(ratios) < HOLD_MIN_TRAIN:
+            continue
+        sets_n = len({si for si, _r in found})
+        st = _ratio_stats(ratios)
+        bt = model["backtest"].get(h) or {}
+        lo, mid, hi = (int(price * st[k] / 10000 + 0.5) for k in ("low_bps", "median_bps", "high_bps"))
+        rows.append(dict(st, months=h, cases=len(ratios), sets=sets_n, trusted=bool(bt.get("trusted")),
+                         price_low_cents=lo, price_median_cents=mid, price_high_cents=hi, backtest=bt,
+                         text=(f"In {h} months: {fmt_money(mid)} in the middle case (range {fmt_money(lo)} to "
+                               f"{fmt_money(hi)}). Higher than now in {_fmt_pct(st['share_up_bps'] / 10000)} of "
+                               f"{len(ratios):,} past cases from {sets_n} {like}.")))
+    if not rows:
+        raise ValidationError("Not enough price history to compare this set with.", "history")
+    trusted = [r for r in rows if r["trusted"]]
+    good = [r for r in trusted if r["median_bps"] >= HOLD_UP_BPS and r["share_up_bps"] >= HOLD_SURE_BPS]
+    if good:
+        best = max(good, key=lambda r: (r["median_bps"], -r["months"]))
+        verdict = "hold"
+        words = (f"Holding about {best['months']} months looks better than selling now: {like} were worth "
+                 f"{(best['median_bps'] - 10000) / 100:+.0f}% {best['months']} months later in the middle case, and "
+                 f"higher than at the start {_fmt_pct(best['share_up_bps'] / 10000)} of the time.")
+    elif trusted and all(r["median_bps"] < HOLD_DOWN_BPS and r["share_up_bps"] < HOLD_UNSURE_BPS for r in trusted):
+        best = max(trusted, key=lambda r: r["median_bps"])
+        verdict = "sell"
+        words = (f"Selling or ripping soon looks better: {like} mostly got cheaper, at every wait from 3 to 12 "
+                 f"months. Even the best wait, {best['months']} months, ended at "
+                 f"{(best['median_bps'] - 10000) / 100:+.0f}% in the middle case, higher only "
+                 f"{_fmt_pct(best['share_up_bps'] / 10000)} of the time.")
+    else:
+        best = max(trusted or rows, key=lambda r: r["median_bps"])
+        verdict = "unclear"
+        words = ("No clear answer: " + (f"{like} went up about as often as down, so holding is a coin toss on price."
+                                        if trusted else "the price history can't predict this well yet (its check "
+                                        "below was right too rarely), so holding is a guess.")
+                 + " Selling now frees the money.")
+    bt = best["backtest"]
+    if bt.get("cases"):
+        words += (f" Checked on {bt['cases']:,} past cases, using only prices known at the time, this way of judging "
+                  f"was right {_fmt_pct(bt['right_bps'] / 10000)} of the time at {best['months']} months (without "
+                  f"the kind of set: {_fmt_pct(bt['plain_bps'] / 10000)}).")
+    words += " Past prices are a guide, not a promise: a reprint or a ban list can move a set either way."
+    age = None
+    if published and _month_no(today or model.get("as_of") or "") is not None and _month_no(published) is not None:
+        age = max(0, _month_no(today or model.get("as_of")) - _month_no(published))
+    return {"verdict": verdict, "best_months": best["months"], "text": words, "rows": rows, "kind": kind,
+            "kind_words": like, "age_months": age, "price_now_cents": price, "set_name": set_name,
+            "set_in_history": leave is not None, "tested_out": model.get("tested_out"),
+            "history": {"sets": model["set_count"], "cases": model["case_count"], "from": model["from_day"],
+                        "to": model["to_day"]}}
 
 
 # --------------------------------------------------------------------------- live + history

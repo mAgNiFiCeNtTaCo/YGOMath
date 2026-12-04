@@ -45,7 +45,7 @@ from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, db, paths, prices, pullrates
+from . import __version__, db, history, paths, prices, pullrates
 
 PORT = 5480
 PHONE_PORT = 5481
@@ -126,7 +126,7 @@ class Reply:
 # The app: what both listeners share
 # ---------------------------------------------------------------------------------------------
 class App:
-    def __init__(self, data, calc, log, fetcher=None, newsbot_db=None):
+    def __init__(self, data, calc, log, fetcher=None, newsbot_db=None, learner=None):
         self.data = Path(data)
         self.calc = calc
         self.log = log
@@ -141,6 +141,8 @@ class App:
         except Exception as e:             # the calculator works without pictures
             log("Card art is off: %s" % e)
             self.art = None
+        # past box prices for the Hold or sell advice (data/history); downloads only when the owner asks first
+        self.history = learner or history.Learner(self.data, log=log)
 
     def db(self):
         return db.connect(self.data)
@@ -426,6 +428,22 @@ def need_batch(app, con, data, with_market=True):
     return batch_view(app, con, b, with_market=with_market)
 
 
+def with_mix(app, con, batch, params):
+    """A copy of batch with "mix_batches" = the other batches a mixed lot names ({id: batch view}); unknown ids are
+    left out (calc then says the batch isn't one of yours)."""
+    mix = (params or {}).get("mix") if isinstance(params, dict) else None
+    if not isinstance(mix, list) or not mix:
+        return batch
+    found = {}
+    for item in mix[:10]:
+        bid = item.get("batch_id") if isinstance(item, dict) else None
+        if isinstance(bid, int) and not isinstance(bid, bool) and bid not in found:
+            b = db.get_batch(con, bid)
+            if b is not None:
+                found[bid] = batch_view(app, con, b, with_market=True)
+    return dict(batch, mix_batches=found)
+
+
 def need_params(value, what="params"):
     if value is None:
         return {}
@@ -510,6 +528,17 @@ def price_basis(app, con, batch, history=True):
             "why": "No market price is saved for %s yet (press Update prices on the Settings tab)." % code}
 
 
+def _market_stand_in(app, con, b):
+    """Batch b as the price guess sees it: its market price per pack in place of its cost."""
+    basis = price_basis(app, con, b, history=False)
+    per = basis.get("pack_cents") if basis.get("basis") == "market" else None
+    packs = b.get("packs") if isinstance(b.get("packs"), int) and b.get("packs") > 0 else 1
+    if per is None:
+        return b
+    return {"total_cost_cents": per * packs, "packs": packs, "packs_left": b.get("packs_left"),
+            "packs_per_unit": b.get("packs_per_unit"), "name": b.get("name"), "id": b.get("id")}
+
+
 def _guess_run(app, fmt, params, keys, batch, fees_obj, entry, per_pack_cents_x10000):
     """calc's own guess (low, typical, high) for this format with a cost per pack of per_pack_cents_x10000 / 10000."""
     packs = batch.get("packs")
@@ -517,7 +546,8 @@ def _guess_run(app, fmt, params, keys, batch, fees_obj, entry, per_pack_cents_x1
         return None
     stand_in = {"total_cost_cents": (per_pack_cents_x10000 * packs + 5000) // 10000, "packs": packs,
                 "packs_left": batch.get("packs_left"), "packs_per_unit": batch.get("packs_per_unit"),
-                "name": batch.get("name")}
+                "name": batch.get("name"), "id": batch.get("id"), "kind": batch.get("kind"),
+                "mix_batches": batch.get("mix_stand_in") or {}}
     p = {k: v for k, v in params.items() if k not in keys}
     try:
         r = plain(app.calc.run_format(fmt, p, stand_in, fees_obj, entry, runs=1, seed=SIM_SEED))
@@ -543,6 +573,9 @@ def guess_prices(app, con, fmt, params, batch, fees_obj, entry, basis=None):
     if own and (basis is None or basis.get("basis") == "history"):
         basis = price_basis(app, con, batch, history=False)        # sealed: from the market, never from pack sales
     basis = basis or price_basis(app, con, batch)
+    if batch.get("mix_batches"):
+        # a mixed lot: every other batch stands in at its own market price per pack (its cost when none is known)
+        batch = dict(batch, mix_stand_in={bid: _market_stand_in(app, con, mb) for bid, mb in batch["mix_batches"].items()})
     unit = unit or "per pack"
     label = (read_defaults().get("price_guess") or {}).get("label", "")
     if basis["basis"] == "cost":
@@ -600,6 +633,7 @@ def _with_basis(result, info, text):
 
 SINGLES_FORMAT = "rip_singles"
 SEALED_FORMAT = "sell_sealed"
+BUNDLES_FORMAT = "bundles"
 
 
 def with_singles(app, con, entry, code, wanted=True):
@@ -646,7 +680,9 @@ def plan(app, con, data):
     fees = load_fees(app, con)
     fees_obj = fees_for_calc(app, fees)
     entry = with_singles(app, con, pullrates.entry(con, batch["set_code"]), batch["set_code"], fmt == SINGLES_FORMAT)
-    params, info, text = guess_prices(app, con, fmt, need_params(data.get("params")), batch, fees_obj, entry)
+    params = need_params(data.get("params"))
+    batch = with_mix(app, con, batch, params)
+    params, info, text = guess_prices(app, con, fmt, params, batch, fees_obj, entry)
     result = _with_basis(plain(app.calc.run_format(fmt, params, batch, fees_obj, entry)), info, text)
     return batch, fees, result
 
@@ -665,6 +701,7 @@ def compare(app, con, data):
         by_format = {s["id"]: {} for s in plain(app.calc.format_specs())
                      if isinstance(s, dict) and s.get("id") and s.get("id") != "giveaway_plan"}
     entry = with_singles(app, con, entry, batch["set_code"], SINGLES_FORMAT in by_format)
+    batch = with_mix(app, con, batch, by_format.get(BUNDLES_FORMAT))
     basis, filled, notes = None, {}, {}
     for fid, p in by_format.items():
         found = price_keys(app, fid)
@@ -682,6 +719,94 @@ def compare(app, con, data):
         if isinstance(r, dict) and r.get("format") in notes:
             _with_basis(r, *notes[r["format"]])
     return out
+
+
+def find(app, con, data):
+    """The format finder: this batch, the owner's other batches with packs left (for mixed lots), market prices."""
+    only_keys(data, {"batch_id"})
+    batch = need_batch(app, con, data)
+    fees_obj = fees_for_calc(app, load_fees(app, con))
+    entry = with_singles(app, con, pullrates.entry(con, batch["set_code"]), batch["set_code"], True)
+    others, other_market = {}, {}
+    for b in db.list_batches(con):
+        if b["id"] == batch["id"] or b["archived"]:
+            continue
+        v = batch_view(app, con, b, with_market=True)
+        if v.get("packs_left", 0) > 0:
+            others[b["id"]] = v
+            ob = price_basis(app, con, v, history=False)
+            other_market[b["id"]] = ob.get("pack_cents") if ob.get("basis") == "market" else None
+    mine = price_basis(app, con, batch, history=False)
+    market = {"pack_cents": mine.get("pack_cents") if mine.get("basis") == "market" else None,
+              "box_cents": mine.get("product_cents") if mine.get("from") == "box" else None,
+              "others": other_market}
+    return plain(app.calc.find_formats(dict(batch, mix_batches=others), fees_obj, entry, market, seed=SIM_SEED))
+
+
+def history_view(app):
+    return {"status": history.status(app.data), "progress": app.history.progress.get(),
+            "can_read_archives": history.available()}
+
+
+def history_learn(app):
+    if not history.available():
+        raise BadInput("This copy of YGOMath can't open TCGCSV's price archives (the py7zr package is missing).")
+    app.history.start()
+    return history_view(app)
+
+
+def hold(app, con, data):
+    """Hold or sell for one batch: how boxes like its set moved in price, and selling sealed now against later."""
+    only_keys(data, {"batch_id"})
+    batch = need_batch(app, con, data)
+    code = batch.get("set_code") or ""
+    view = history_view(app)
+    if not view["status"]["learned"]:
+        return dict(view, learned=False)
+    if not code:
+        raise BadInput("This batch has no set code, so it can't be matched to past sets. Add the code on Batches.")
+    info = history.set_info(app.data, code)
+    if info is None:
+        raise BadInput("%s isn't in the price history (only booster sets since 2020 are). Its release date is "
+                       "needed to compare it with past sets." % code)
+    basis = price_basis(app, con, batch, history=False)
+    now = basis.get("product_cents") if basis.get("from") == "box" else None
+    if not now and info["points"]:
+        now = info["points"][-1][1]
+    if not now:
+        raise BadInput("No box price is known for %s yet: press Update prices on the Settings tab." % code)
+    model = app.history.model(app.calc)
+    advice = plain(app.calc.hold_advice(model, code, info["kind"], now, today=date.today().isoformat(),
+                                        set_name=info["name"], published=info["published"]))
+    out = dict(view, learned=True, advice=advice, box_now_cents=now,
+               box_now_from="today's market price" if basis.get("from") == "box" else "price history, %s"
+               % info["points"][-1][0])
+    # selling sealed now, and after the best wait at the past cases' low / middle / high prices
+    fees_obj = fees_for_calc(app, load_fees(app, con))
+    entry = pullrates.entry(con, code)
+    try:
+        r = app.calc.run_format(SEALED_FORMAT, {"box_price_low_cents": (now * 9 + 5) // 10,
+                                                 "box_price_typical_cents": now,
+                                                 "box_price_high_cents": (now * 11 + 5) // 10}, batch, fees_obj, entry)
+        best = next(x for x in advice["rows"] if x["months"] == advice["best_months"])
+        lo, mid, hi = best["price_low_cents"], best["price_median_cents"], best["price_high_cents"]
+        later = app.calc.run_format(SEALED_FORMAT, {"box_price_low_cents": max(1, min(lo, mid)),
+                                                     "box_price_typical_cents": max(1, mid),
+                                                     "box_price_high_cents": max(1, hi, mid)}, batch, fees_obj, entry)
+        out["sealed_now"] = _brief(plain(r))
+        out["sealed_later"] = dict(_brief(plain(later)), months=advice["best_months"])
+    except Exception as e:
+        if not app.is_validation_error(e):
+            raise
+        out["sealed_note"] = "Selling it sealed can't be worked out for this batch: %s" % e
+    return out
+
+
+def _brief(r):
+    ex, sim = r.get("expected") or {}, r.get("sim") or {}
+    return {"expected_cents": ex.get("net_profit_cents"), "per_pack_cents": ex.get("profit_per_pack_cents"),
+            "p10_cents": sim.get("p10_cents"), "p90_cents": sim.get("p90_cents"), "p_loss": sim.get("p_loss"),
+            "summary": r.get("summary"), "params": r.get("params")}
 
 
 def summarize(app, session, events):
@@ -1220,6 +1345,10 @@ ROUTES = [
     ("POST", r"/api/sessions/" + ID + r"/events", "api_event_add", False),
     ("DELETE", r"/api/sessions/" + ID + r"/events/" + ID, "api_event_undo", False),
     ("POST", r"/api/sessions/" + ID + r"/end", "api_session_end", False),
+    ("POST", r"/api/find", "api_find", False),
+    ("GET", r"/api/history", "api_history", False),
+    ("POST", r"/api/history/learn", "api_history_learn", False),
+    ("POST", r"/api/hold", "api_hold", False),
     ("GET", r"/api/settings", "api_settings", False),
     ("PUT", r"/api/settings", "api_settings_put", False),
     ("POST", r"/api/settings/fees-checked", "api_fees_checked", False),
@@ -1498,6 +1627,18 @@ class Handler(BaseHTTPRequestHandler):
     def api_compare(self, con, data):
         return compare(self.app, con, data)
 
+    def api_find(self, con, data):
+        return find(self.app, con, data)
+
+    def api_history(self, con, data):
+        return history_view(self.app)
+
+    def api_history_learn(self, con, data):
+        return history_learn(self.app)
+
+    def api_hold(self, con, data):
+        return hold(self.app, con, data)
+
     def api_sessions(self, con, data):
         return {"sessions": [session_view(con, s) for s in db.list_sessions(con, limit=SESSIONS_LISTED)]}
 
@@ -1693,6 +1834,7 @@ def start(data_dir=None, port=PORT, phone_port=PHONE_PORT, phone_host=None, log=
         httpd.app = app
         app.pc_server = httpd
         httpd.stop_phone = threading.Event()
+        threading.Thread(target=app.history.keep_current, args=(httpd.stop_phone,), daemon=True).start()
         if phone_port:
             app.phone = Phone(data, phone_port)
             threading.Thread(target=run_phone, args=(app, phone_host, httpd.stop_phone), daemon=True).start()

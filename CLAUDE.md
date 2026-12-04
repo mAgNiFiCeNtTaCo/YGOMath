@@ -15,19 +15,22 @@ stream; History of real against predicted. The owner is not a programmer: explai
 ## Layout
 - `ygomath/calc.py`: ALL maths (fees per order, hit model, every format, Monte Carlo, break-even, live summary).
 - `ygomath/server.py` (API + phone listener), `db.py` (SQLite), `prices.py` (TCGCSV + NewsBot read-only),
-  `pullrates.py` + `pull_rates.json` (21 products), `defaults.json` (fees with source + date), `paths.py`.
+  `pullrates.py` + `pull_rates.json` (21 products), `defaults.json` (fees with source + date), `paths.py`,
+  `history.py` (TCGCSV monthly price archives -> box price per set, for Hold or sell; the maths is `calc.learn_hold`
+  / `calc.hold_advice`; the format finder is `calc.find_formats`).
 - `web/`: the page (vanilla JS, no libraries); `mock.js` = canned answers for `?mock=1`.
 - `launch.pyw` (no-window start/stop), `tools/install.py` (shortcuts), `tools/phone_setup.py` (+ `.ps1`: one-time admin
   `tailscale serve --https=5481`; `--check`), `tools/make_icons.py` (drawn icons into web/, needs Pillow, dev only; `--art <jpg>` makes the owner's icons from card art into `data/brand/`, which the server serves instead), `tools/logo_art.py` + `tools/paint_logo.py` (logo candidates into gitignored `specs/logo/`), `tools/build_pull_rates.py` (research JSON -> `ygomath/pull_rates.json`), `tools/build_portable.py` (the download:
   `dist/YGOMath-<version>.zip` with python.org's signed embeddable Python; checks nothing personal is inside, then tests
   the unpacked copy; `build/` and `dist/` are gitignored; version in `ygomath/__init__.py`).
-- `data/` (not shared): `ygomath.db`, `phone.json` (PIN), `server.log`, `ygomath.ico`, `art/` (card art cache), `brand/` (Pot of Greed app icons, from card art).
+- `data/` (not shared): `ygomath.db`, `phone.json` (PIN), `server.log`, `ygomath.ico`, `art/` (card art cache), `brand/` (Pot of Greed app icons, from card art), `history/` (`archives/` one TCGCSV `.ppmd.7z` a month since
+  2024-02-08, never downloaded twice; `history.db`).
 - `research/` full research notes; `tests/` unit tests + `e2e_check.py`.
 
 ## Commands
 - Start / stop: Desktop "YGOMath" (or `pythonw launch.pyw`), Start menu "Stop YGOMath" (`pythonw launch.pyw --stop`),
   after code changes `pythonw launch.pyw --restart` (ask the owner first: it may be in use on a stream).
-- Tests: `python -m unittest discover -s tests` (244, no internet); `python tests\e2e_check.py` (real server on port
+- Tests: `python -m unittest discover -s tests` (264, no internet); `python tests\e2e_check.py` (real server on port
   5487, throwaway data folder, screenshots to `specs/shots/e2e-*.png`).
 - PC http://127.0.0.1:5480/, phone at https://<MagicDNS name>:5481/ through `tailscale serve` (listener on 127.0.0.1:5481). Test ports 5482-5489.
 
@@ -55,3 +58,9 @@ stream; History of real against predicted. The owner is not a programmer: explai
 - Per-show pack limit is 2 x the stock limit (10,000), so open-more can finish a full stock's last run.
 - After changing how a default is chosen (server) re-read the help lines in `calc.format_specs()`: they drifted once.
 - Briefs passed with nodeterm `--prompt-file` are cut at the first double quote: keep quotes out of briefs.
+- Hold or sell matches sets by kind (core / special) only: set age and recent trend were tested on the history and
+  did worse than a coin toss. Judge any new feature with the walk-forward check (`calc._walk_forward`), never a
+  leave-one-set-out check: market-wide swings make that one look better than it is.
+- py7zr loads the Cryptodome package at import even for plain archives; `history.load_py7zr` puts stand-ins in its
+  place (nothing is installed). The portable zip has no py7zr: its Hold card says so.
+- Never `sed -i` a CRLF file here: Git Bash's sed rewrote all of calc.py to LF (2026-12-03).
