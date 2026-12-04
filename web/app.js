@@ -515,7 +515,7 @@
     return num(v);
   }
   function profitClass(c) { return !isNum(c) ? '' : c < 0 ? 'neg' : 'pos'; }
-  function profitWords(c) { return !isNum(c) ? '—' : c < 0 ? money(c) + ' (a loss)' : money(c); }
+  function profitWords(c) { return !isNum(c) ? '—' : c < 0 ? money(c) + ' (a\u00a0loss)' : money(c); }
   function tr(label, value, cls) { return el('tr', { class: cls || '' }, el('th', { scope: 'row', text: label }), el('td', { class: 'n', text: value })); }
 
   // The two big numbers on a result. A giveaways-only plan has no sales, so it shows a cost, not a "loss".
@@ -1791,7 +1791,18 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeSheet(); hideTip(); } });
     window.addEventListener('scroll', hideTip, { passive: true });
     if (!MOCK && 'serviceWorker' in navigator && (location.protocol === 'https:' || /^(127\.0\.0\.1|localhost)$/.test(location.hostname))) {
-      navigator.serviceWorker.register('/sw.js').catch(function () { /* the app works without it */ });
+      // A new version of the page: the new service worker takes over and the page reloads once, so a phone never
+      // keeps running old code against a newer PC (it used to show the old page until the second start).
+      var hadController = !!navigator.serviceWorker.controller, reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!hadController || reloading) { hadController = true; return; }
+        reloading = true;
+        location.reload();
+      });
+      navigator.serviceWorker.register('/sw.js').then(function (reg) {
+        // a home-screen app can stay open for days: look for a new version each time it comes back to the front
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) reg.update().catch(function () {}); });
+      }).catch(function () { /* the app works without it */ });
     }
     refreshState().then(function () {
       $('#boot').hidden = true;
