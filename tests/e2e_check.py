@@ -1,10 +1,12 @@
 """End-to-end check of the real app: starts the server on a test port with a throwaway data folder, walks the
 whole flow through the API, then takes headless Edge screenshots of every tab at phone and PC size.
 
-    python tests\\e2e_check.py            (no internet needed; prices are typed, not fetched)
+    python tests\\e2e_check.py   (prices are typed, not fetched; the card art for one set is fetched from
+                                    YGOPRODeck the first time, then reused from specs/shots/art-cache)
 
 Writes specs/shots/e2e-*.png and prints PASS/FAIL lines. Never touches data/.
 """
+import http.client
 import json
 import os
 import shutil
@@ -49,6 +51,16 @@ def check(name, ok, detail=""):
 def no_bad_numbers(obj):
     text = json.dumps(obj)
     return not any(w in text for w in ("NaN", "Infinity"))
+
+
+def call_raw(path):
+    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=30)
+    try:
+        c.request("GET", path, headers={"Host": "127.0.0.1:%d" % PORT})
+        r = c.getresponse()
+        return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
+    finally:
+        c.close()
 
 
 def main():
@@ -142,6 +154,34 @@ def main():
         st, csv = call("GET", "/api/sessions/%s/csv" % sid, raw=True)
         check("CSV export", st == 200 and csv.count("\n") >= 5, csv[:200])
 
+        # an open session, so the Live screenshot shows the live screen
+        st, sess2 = call("POST", "/api/sessions", {"batch_id": bid, "format": "single_packs", "params": {}})
+        for ev in ({"type": "sale", "price_cents": 450, "new_buyer": True, "packs": 1},
+                   {"type": "hit", "rarity": "Starlight Rare"}):
+            call("POST", "/api/sessions/%s/events" % sess2.get("id"), {"event": ev})
+
+        # card art: YGOPRODeck pictures, fetched once into specs/shots/art-cache (git-ignored) and reused after that
+        cache = SHOTS / "art-cache"
+        if cache.is_dir():
+            shutil.copytree(cache, data / "art", dirs_exist_ok=True)
+        art = {}
+        for _ in range(60):
+            st, art = call("GET", "/api/art/BETB")
+            if st != 200 or art.get("state") != "fetching":
+                break
+            time.sleep(0.5)
+        cards = art.get("cards") or []
+        check("card art ready for BETB", art.get("state") == "ready" and len(cards) >= 4 and bool(art.get("set_image")),
+              art)
+        if cards:
+            st, h, body = call_raw(cards[0]["img"])
+            check("a card picture is served as a JPEG", st == 200 and h.get("content-type") == "image/jpeg"
+                  and body[:3] == b"\xff\xd8\xff", (st, h.get("content-type")))
+        st, _h, _b = call_raw("/art/..%2F..%2Fygomath.db")
+        check("no file outside the art folder", st == 404, st)
+        if art.get("state") == "ready":
+            shutil.copytree(data / "art", cache, dirs_exist_ok=True)
+
         # screenshots of every tab at phone and PC size
         if Path(EDGE).exists():
             prof = Path(tempfile.mkdtemp(prefix="ygomath-edge-"))
@@ -152,7 +192,7 @@ def main():
                 for name, size in (("phone", "390,1600"), ("pc", "1366,1100")):
                     out = SHOTS / ("e2e-%s-%s.png" % (name, tab))
                     subprocess.run([EDGE, "--headless", "--disable-gpu", "--user-data-dir=" + str(prof),
-                                    "--hide-scrollbars", "--window-size=" + size, "--virtual-time-budget=4000",
+                                    "--hide-scrollbars", "--window-size=" + size, "--virtual-time-budget=6000",
                                     "--screenshot=" + str(out), BASE + "/#" + tab],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
                     check("screenshot %s %s" % (name, tab), out.exists() and out.stat().st_size > 5000, out)

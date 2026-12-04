@@ -4,20 +4,49 @@ Rip profit calculator for the owner's Yu-Gi-Oh! Whatnot streams: enter what the 
 see the expected profit after Whatnot's fees, its range, the chance of a loss and the break-even price; Live mode on
 the iPhone during a stream; History of real against predicted.
 
-## Where it stands (2026-12-03)
-- Built, tested and installed on the PC. Desktop + Start menu shortcut "YGOMath" (`tools\install.py` run
-  2026-12-03), "Stop YGOMath" in the Start menu. PC page http://127.0.0.1:5480/, phone page on the Tailscale
-  address port 5481 behind a 6-digit PIN (shown on the PC's Settings tab). Running since 2026-12-03 01:55.
-- **Phone needs one step from the owner:** the Windows Firewall rule (admin): `python tools\phone_firewall.py`
-  prints the line to paste into PowerShell as administrator.
-- Tests: 185 pass (`python -m unittest discover -s tests`, calc 75 / server 48 / db 26 / prices 36);
-  end to end `python tests\e2e_check.py`: 41/41. See TEST_RESULTS.md.
+## Where it stands (2026-12-03, evening)
+- Built, tested and installed on the PC; a home-screen app on the iPhone. Desktop + Start menu "YGOMath" opens it in
+  its own Edge app window; "Stop YGOMath" in the Start menu. PC http://127.0.0.1:5480/; phone
+  https://taco.tail060b61.ts.net:5481/ through `tailscale serve` (set up 2026-12-03 with `tools\phone_setup.py`,
+  checked with `--check`), behind a 6-digit PIN (Settings tab). Safari: Share, Add to Home Screen.
+- Look: dark duel-arena theme (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
+  booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
+  real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
+- Tests: 215 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
+  pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
   attribute / type / archetype break, giveaways; pack battles and hit-or-refund greyed out (Whatnot's rules).
 - Sources: fees from Whatnot's help pages (read 2026-12-02), pull rates for 21 products, prices from TCGCSV and
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
+### 2026-12-03 (evening): home-screen app, card art, Yu-Gi-Oh theme, Pot of Greed icon
+- Owner asked for an app instead of a browser page, "fancy", with Yu-Gi-Oh art. Choices: home-screen app (PWA),
+  real card art, full Yu-Gi-Oh theme.
+- Phone over https: `tailscale serve --https=5481` -> listener on 127.0.0.1:5481 only; it accepts only the exact
+  MagicDNS host and https origin, cookie Secure. `tools/phone_setup.py` (+ `.ps1`, needs admin because ServerHealth
+  has a path-served entry) replaces `tools/phone_firewall.py` and removes the old firewall rule. Order matters:
+  restart the app with the new code first (the old server held 100.x:5481). Owner ran it; `--check` OK.
+- Home-screen app: `web/manifest.webmanifest`, `web/sw.js` (shell refreshed in the background, art cache-first,
+  API and pages always from the network, offline page), icons, apple-touch-icon; PC opens Edge `--app`.
+- Card art: `ygomath/art.py` (YGOPRODeck card list per set, set picture, art crops; saved in `data/art/`, refreshed
+  weekly, requests spaced 100 ms+, one-hour back-off on failures), routes `/api/art/<set>` and `/art/<name>`;
+  23 tests in `tests/test_art.py` with fixtures. Chase cards ranked by price, then rarity.
+- Theme: `web/theme.css` (arena background, gold card frames, foil per rarity on hit buttons, card-flip on new
+  results, hit flash with dim backdrop, splash). Checked at true iPhone size with `tests/phone_shots.py` (Edge
+  DevTools protocol, standard library only).
+- Logo: painted Millennium Puzzle tries with ImageMaker's Z-Image model (`tools/paint_logo.py`; text alone gave a
+  point-up pyramid every time, so it paints over a drawn sketch, img2img). Owner wanted real Yu-Gi-Oh art instead:
+  `tools/logo_art.py` fetched 14 iconic card arts, owner picked Pot of Greed. `tools/make_icons.py --art` writes the
+  icons to `data/brand/` (served instead of `web/` icons, also `data/ygomath.ico` for the shortcuts);
+  `specs/logo/` is gitignored. Test added (215).
+- Slop check (diff): 0 scanner hits; one cute splash line put back to "Opening YGOMath…"
+  (AI_SlopAgent reports/2026-12-03-YGOMath-3.md).
+- Resources 2026-12-03 18:49 (running, not live): YGOMath 1 process, CPU 0%, RAM 33 MB, ports 5480 5481, disk 62 MB;
+  whole PC CPU 6% of 32 threads, RAM 24.7 of 64 GB, GPU 27%.
+- Open: iPhone icon updates only after removing and re-adding the home-screen icon; CONTRACT.md still describes
+  the old phone listener and lacks the art routes.
+
 ### 2026-12-03: research, plan, build, two review rounds, install
 - Research (3 stations, Fable): Whatnot fees (8% commission on the item; 2.9% + $0.30 per order on item +
   buyer shipping + tax; each pack won live is its own order, inferred from three Whatnot pages; Texas tax on the

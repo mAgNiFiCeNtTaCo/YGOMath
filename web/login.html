@@ -3,31 +3,47 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0c0c10">
+<meta name="theme-color" content="#07060e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="YGOMath">
 <title>YGOMath: enter PIN</title>
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/icon-180.png">
 <style>
-  /* Styles stay in this file: before the PIN the phone only gets this page, login.js and the icon. */
-  :root { color-scheme: dark; }
+  /* Styles stay in this file: before the PIN the phone only gets this page, login.js, the icons and the manifest. */
+  :root { color-scheme: dark; --gold-grad: linear-gradient(135deg, #fff1b8 0%, #e8ba4a 30%, #9c6a16 55%, #ffe39a 78%, #b9861f 100%);
+    --serif: "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif; }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px;
-    background: #0c0c10; color: #f4f4f6; font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  form { width: 100%; max-width: 340px; background: #17171c; border: 1px solid #34343e; border-radius: 16px; padding: 22px 18px; text-align: center; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  p { margin: 0 0 14px; color: #b4b4be; font-size: 15px; }
-  label { display: block; font-weight: 600; margin-bottom: 6px; }
-  input { width: 100%; min-height: 64px; text-align: center; font: inherit; font-size: 32px; font-weight: 700; letter-spacing: 8px;
-    color: #f4f4f6; background: #0f0f14; border: 1px solid #5a5a66; border-radius: 12px; }
-  button { width: 100%; min-height: 60px; margin-top: 14px; border: 0; border-radius: 12px; background: #1f6fd0; color: #fff;
-    font: inherit; font-size: 19px; font-weight: 700; touch-action: manipulation; }
+    color: #f6f3ff; font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(70% 45% at 50% 0%, rgba(120, 70, 220, .4), transparent 70%),
+                radial-gradient(60% 40% at 100% 100%, rgba(30, 110, 200, .25), transparent 70%), #07060e; }
+  form { width: 100%; max-width: 350px; padding: 26px 20px 22px; text-align: center; border-radius: 20px; border: 1.5px solid transparent;
+    background: linear-gradient(180deg, rgba(36, 28, 64, .95), rgba(15, 12, 28, .97)) padding-box, var(--gold-grad) border-box;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .6), 0 0 40px rgba(232, 186, 74, .15); }
+  .logo { width: 96px; height: 96px; border-radius: 22px; box-shadow: 0 0 0 1px rgba(232, 186, 74, .5), 0 0 30px rgba(232, 186, 74, .35); }
+  h1 { font-family: var(--serif); font-variant: small-caps; letter-spacing: .06em; font-size: 30px; margin: 12px 0 4px; }
+  h1 b { background: var(--gold-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p { margin: 0 0 16px; color: #bcb6d2; font-size: 15px; }
+  label { display: block; font-family: var(--serif); font-variant: small-caps; letter-spacing: .06em; color: #ffe39a; margin-bottom: 6px; }
+  input { width: 100%; min-height: 66px; text-align: center; font: inherit; font-size: 32px; font-weight: 700; letter-spacing: 10px;
+    color: #f6f3ff; background: rgba(5, 4, 12, .7); border: 1px solid #4b4270; border-radius: 14px; }
+  input:focus { border-color: #a98bff; box-shadow: 0 0 0 3px rgba(169, 139, 255, .25); outline: none; }
+  button { width: 100%; min-height: 60px; margin-top: 16px; border: 1px solid #ffe39a; border-radius: 14px; background: var(--gold-grad);
+    color: #1a1204; font: inherit; font-size: 19px; font-weight: 800; letter-spacing: .02em; touch-action: manipulation;
+    box-shadow: 0 8px 22px rgba(232, 186, 74, .3); }
   button:disabled { opacity: .5; }
-  input:focus-visible, button:focus-visible { outline: 3px solid #fbb315; outline-offset: 2px; }
-  #msg { color: #ff8585; font-weight: 600; min-height: 24px; margin: 12px 0 0; }
+  button:focus-visible { outline: 3px solid #a98bff; outline-offset: 2px; }
+  #msg { color: #ff8a95; font-weight: 600; min-height: 24px; margin: 12px 0 0; }
 </style>
 </head>
 <body>
 <form id="f" autocomplete="off">
-  <h1>YGOMath</h1>
+  <img class="logo" src="/icon-180.png" alt="">
+  <h1>YGO<b>Math</b></h1>
   <p>Enter the 6-digit PIN. It is shown on the PC, on the Settings screen.</p>
   <label for="pin">PIN</label>
   <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" autofocus>

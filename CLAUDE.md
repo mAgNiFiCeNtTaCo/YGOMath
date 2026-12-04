@@ -17,17 +17,17 @@ stream; History of real against predicted. The owner is not a programmer: explai
 - `ygomath/server.py` (API + phone listener), `db.py` (SQLite), `prices.py` (TCGCSV + NewsBot read-only),
   `pullrates.py` + `pull_rates.json` (21 products), `defaults.json` (fees with source + date), `paths.py`.
 - `web/`: the page (vanilla JS, no libraries); `mock.js` = canned answers for `?mock=1`.
-- `launch.pyw` (no-window start/stop), `tools/install.py` (shortcuts), `tools/phone_firewall.py` (prints the admin
-  command), `tools/build_pull_rates.py` (research JSON -> `ygomath/pull_rates.json`).
-- `data/` (not shared): `ygomath.db`, `phone.json` (PIN), `server.log`, `ygomath.ico`.
+- `launch.pyw` (no-window start/stop), `tools/install.py` (shortcuts), `tools/phone_setup.py` (+ `.ps1`: one-time admin
+  `tailscale serve --https=5481`; `--check`), `tools/make_icons.py` (drawn icons into web/, needs Pillow, dev only; `--art <jpg>` makes the owner's icons from card art into `data/brand/`, which the server serves instead), `tools/logo_art.py` + `tools/paint_logo.py` (logo candidates into gitignored `specs/logo/`), `tools/build_pull_rates.py` (research JSON -> `ygomath/pull_rates.json`).
+- `data/` (not shared): `ygomath.db`, `phone.json` (PIN), `server.log`, `ygomath.ico`, `art/` (card art cache), `brand/` (Pot of Greed app icons, from card art).
 - `research/` full research notes; `tests/` unit tests + `e2e_check.py`.
 
 ## Commands
 - Start / stop: Desktop "YGOMath" (or `pythonw launch.pyw`), Start menu "Stop YGOMath" (`pythonw launch.pyw --stop`),
   after code changes `pythonw launch.pyw --restart` (ask the owner first: it may be in use on a stream).
-- Tests: `python -m unittest discover -s tests` (185, no internet); `python tests\e2e_check.py` (real server on port
+- Tests: `python -m unittest discover -s tests` (215, no internet); `python tests\e2e_check.py` (real server on port
   5487, throwaway data folder, screenshots to `specs/shots/e2e-*.png`).
-- PC http://127.0.0.1:5480/, phone on the Tailscale address :5481. Test ports 5482-5489.
+- PC http://127.0.0.1:5480/, phone at https://<MagicDNS name>:5481/ through `tailscale serve` (listener on 127.0.0.1:5481). Test ports 5482-5489.
 
 ## Rules
 - Money is integer cents, rates integer basis points, everywhere; maths only in `calc.py`, the page shows what the
@@ -36,6 +36,7 @@ stream; History of real against predicted. The owner is not a programmer: explai
   in its data folder. Never log in to or automate the owner's Whatnot account.
 - TCGCSV rules: custom User-Agent, check `last-updated.txt` first, 100 ms between requests, once a day per set.
 - Every fee, pull rate and price default needs a cited source and date (RESEARCH.md); unknowns say "not confirmed".
+- Konami card art (art cache, `data/brand` icons, `specs/logo/`) never goes in the public repo: check `git status` before committing.
 - Pack battles and hit-or-refund stay greyed out (Whatnot's Gambling and Card Breaks policies).
 
 ## Gotchas

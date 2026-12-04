@@ -1,0 +1,9 @@
+[
+ {"set_name": "2-Player Starter Set", "set_code": "STAS", "num_of_cards": 88, "tcg_date": "2024-01-26"},
+ {"set_name": "Beyond the Brave", "set_code": "BETB", "num_of_cards": 100, "tcg_date": "2026-10-08",
+  "set_image": "https://images.ygoprodeck.com/images/sets/BETB.jpg"},
+ {"set_name": "Beyond the Brave: Sneak Peek", "set_code": "BETB", "num_of_cards": 5, "tcg_date": "2026-10-04"},
+ {"set_name": "Quarter Century Stampede", "set_code": "RA04", "num_of_cards": 296, "tcg_date": "2025-04-10"},
+ {"set_name": "bad entry"},
+ "not a dict"
+]

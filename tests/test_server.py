@@ -647,6 +647,31 @@ class StandInTests(ServerCase):
         self.assertEqual((len(allsets["sets"]), allsets["checked"]), (21, "2026-12-02"))
 
 
+class BrandIconTests(ServerCase):
+    """Icons made from card art (tools/make_icons.py --art) live in <data>/brand and replace the committed ones."""
+
+    def test_own_icon_wins_and_only_for_icon_names(self):
+        status, _h, committed = self.pc("GET", "/icon-180.png")
+        self.assertEqual(status, 200)
+        brand = self.data / "brand"
+        brand.mkdir(exist_ok=True)
+        (brand / "icon-180.png").write_bytes(b"own icon")
+        (brand / "app.js").write_bytes(b"not served from brand")
+        try:
+            status, _h, got = self.pc("GET", "/icon-180.png")
+            self.assertEqual((status, got), (200, b"own icon"))
+            status, _h, page_js = self.pc("GET", "/app.js")
+            self.assertNotEqual(page_js, b"not served from brand")
+            status, _h, other = self.pc("GET", "/icon-192.png")     # no own copy: the committed one
+            self.assertEqual(status, 200)
+            self.assertNotEqual(other, b"own icon")
+        finally:
+            for f in brand.iterdir():
+                f.unlink()
+            brand.rmdir()
+        self.assertEqual(self.pc("GET", "/icon-180.png")[2], committed)
+
+
 class PhoneTests(ServerCase):
     """The phone listener (here on 127.0.0.1:5483 instead of the Tailscale address)."""
 
@@ -752,6 +777,89 @@ class PhoneTests(ServerCase):
 
 
 PhoneTests.PORT, PhoneTests.PHONE_PORT = PC, PHONE
+
+
+class ServedPhoneTests(unittest.TestCase):
+    """The real phone set-up: the listener on 127.0.0.1 only answers requests that arrive through `tailscale serve`
+    (Host = this PC's exact ts.net name), sets a Secure cookie, and accepts only the https origin."""
+    DNS = "pc.tail1234.ts.net"
+    PORT = 5489
+
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        cls.tmp = tempfile.TemporaryDirectory(prefix="ygomath_served_")
+        app = server.App(Path(cls.tmp.name), fake_calc, lambda m: None)
+        app.phone = server.Phone(cls.tmp.name, cls.PORT)
+        cls.httpd = server.Server(("127.0.0.1", cls.PORT), server.PhoneHandler)
+        cls.httpd.app, cls.httpd.dns_name = app, cls.DNS
+        cls.app = app
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.tmp.cleanup()
+
+    def host(self):
+        return "%s:%d" % (self.DNS, self.PORT)
+
+    def test_plain_local_requests_are_refused(self):
+        self.assertEqual(call(self.PORT, "GET", "/")[0], 403)                          # Host 127.0.0.1:port
+        self.assertEqual(call(self.PORT, "GET", "/", host="localhost:%d" % self.PORT)[0], 403)
+        self.assertEqual(call(self.PORT, "GET", "/", host="other.tail1234.ts.net:%d" % self.PORT)[0], 403)
+
+    def test_through_serve_login_sets_a_secure_cookie(self):
+        st, _h, body = call(self.PORT, "GET", "/", host=self.host())
+        self.assertEqual(st, 200)                                                     # the login page
+        st, h, out = call(self.PORT, "POST", "/api/login", {"pin": self.app.phone.pin}, host=self.host(),
+                          headers={"Origin": "https://" + self.host()})
+        self.assertEqual((st, out), (200, {"ok": True}))
+        self.assertIn("; Secure", h["set-cookie"])
+        cookie = h["set-cookie"].split(";")[0]
+        self.assertEqual(call(self.PORT, "GET", "/api/ping", host=self.host(), headers={"Cookie": cookie})[0], 200)
+
+    def test_http_origin_is_refused(self):
+        st = call(self.PORT, "POST", "/api/login", {"pin": self.app.phone.pin}, host=self.host(),
+                  headers={"Origin": "http://" + self.host()})[0]
+        self.assertEqual(st, 403)
+
+    def test_install_files_open_before_the_pin(self):
+        for name in ("manifest.webmanifest", "icon-180.png", "icon-512.png"):
+            if (ROOT / "web" / name).exists():
+                self.assertEqual(call(self.PORT, "GET", "/" + name, host=self.host())[0], 200, name)
+        self.assertEqual(call(self.PORT, "GET", "/app.js", host=self.host())[0], 404)    # the app stays behind the PIN
+        self.assertEqual(call(self.PORT, "GET", "/art/c-1.jpg", host=self.host())[0], 404)
+
+    def test_status_shows_the_https_address_only_when_served(self):
+        ph = self.app.phone
+        ph.set("127.0.0.1", "", self.DNS, False)
+        self.assertEqual(ph.status()["url"], "")
+        ph.set("127.0.0.1", "", self.DNS, True)
+        self.assertEqual(ph.status()["url"], "https://%s:%d/" % (self.DNS, self.PORT))
+
+
+class ServeStatusTests(unittest.TestCase):
+    """tailscale_serving(): reads `tailscale serve status --json`."""
+
+    def answer(self, conf):
+        from unittest import mock
+        out = mock.Mock(stdout=json.dumps(conf))
+        with mock.patch.object(server, "_tailscale_exe", return_value="tailscale.exe"), \
+                mock.patch.object(server.subprocess, "run", return_value=out):
+            return server.tailscale_serving("pc.tail1234.ts.net", 5481)
+
+    def test_serving(self):
+        web = {"pc.tail1234.ts.net:5481": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:5481"}}}}
+        self.assertTrue(self.answer({"TCP": {"5481": {"HTTPS": True}}, "Web": web}))
+        self.assertFalse(self.answer({"TCP": {"5481": {"HTTPS": True}},
+                                      "Web": {"pc.tail1234.ts.net:5481": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:9999"}}}}}))
+        self.assertFalse(self.answer({"TCP": {"5481": {"HTTPS": True}},
+                                      "Web": {"pc.tail1234.ts.net:5481": {"Handlers": {"/": {"Path": "C:\\web"}}}}}))
+        self.assertFalse(self.answer({"TCP": {}, "Web": web}))
+        self.assertFalse(self.answer({}))
+        self.assertFalse(self.answer([]))
 
 
 @unittest.skipIf(real_calc is None, "ygomath/calc.py does not import yet")

@@ -129,7 +129,8 @@ def main(argv=None) -> int:
     if not (ROOT / "launch.pyw").exists():
         raise SystemExit("launch.pyw is missing from %s." % ROOT)
     ICON.parent.mkdir(parents=True, exist_ok=True)
-    ICON.write_bytes(icon_bytes())
+    brand = ROOT / "data" / "brand" / "ygomath.ico"      # made by tools/make_icons.py --art
+    ICON.write_bytes(brand.read_bytes() if brand.is_file() else icon_bytes())
     found = powershell("make")
     report(found)
     if not (found.get("desktop") and found.get("start_menu")):

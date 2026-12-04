@@ -5,15 +5,18 @@ Run on 2026-12-03, Python 3.14.10, Windows 11, no internet: `python -m unittest 
 | File | Tests | Result | What it covers |
 |---|---|---|---|
 | `tests/test_calc.py` | 75 | all pass (6 s) | the maths: fees, cost per pack, break-even, pull model, every format, simulation, live summary, price tuning |
-| `tests/test_server.py` | 48 | all pass (14 s) | every API endpoint over real HTTP, the phone PIN login, fee snapshots, CSV, plain-words errors |
+| `tests/test_server.py` | 55 | all pass (14 s) | every API endpoint over real HTTP, the phone PIN login (https host and origin only, Secure cookie), tailscale serve status, own icons from data/brand, fee snapshots, CSV, plain-words errors |
 | `tests/test_db.py` | 26 | all pass | database, safe second start, sessions and events |
 | `tests/test_prices.py` | 36 | all pass | TCGCSV and News Bot price reading from saved files, offline fallback with dates, typed prices |
-| **Total** | **185** | **all pass** | |
+| `tests/test_art.py` | 23 | all pass | card art: set lookup, chase ranking, saved pictures, refresh, back-off, safe file names, allowed hosts |
+| **Total** | **215** | **all pass** (2026-12-03 evening) | |
 
 End to end: `python tests\e2e_check.py` starts the real server on a test port with a throwaway data folder,
 adds a box, plans every format, compares, runs a live session (sales, a hit, a giveaway, a refund of a first
 purchase, undo), checks a fee change doesn't move a running session, ends it, reads History and the CSV, and takes
-screenshots of every tab at phone and PC size: **41 of 41 checks passed** (2026-12-03).
+screenshots of every tab at phone and PC size, and (since the evening of 2026-12-03) fetches a set's card art and
+checks a path-escape is refused: **all checks passed** (2026-12-03 evening). `python tests\phone_shots.py` takes
+true iPhone-size screenshots (390 x 844, 3x) to specs/shots/phone-*.png.
 
 ## Hand-worked examples the maths tests check
 

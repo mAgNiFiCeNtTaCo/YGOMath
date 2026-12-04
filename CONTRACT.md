@@ -185,7 +185,7 @@ purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4
   - `PUT /api/pullrates/<code>` (override a set's rates), `GET /api/tuning?set_code=`
   - Phone: `/login` + `POST /api/login` {pin}; the PC page shows the PIN on Settings (PC only).
 - `tools/install.py`: Desktop + Start menu shortcut "YGOMath" (runs `launch.pyw`, opens the browser);
-  `tools/phone_firewall.py` like NewsBot's (prints the one admin command, runs nothing as admin itself).
+  `tools/phone_setup.py` like NewsBot's (prints the one admin command, runs nothing as admin itself).
 
 ## 3. UI (UI station) — `web/`
 - One page, tabs: Inventory, Plan, Compare, Live, History, Settings. Phone first: readable at 390 px wide, buttons
@@ -203,3 +203,8 @@ purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4
 - Settings: fee fields with source link + date; red banner when fees are older than fee_check_days; "I checked the
   fees today" button; price list with dates and manual entry; pull rates per set with source/confirmed flags.
 - Read the `dataviz` skill before drawing the chart.
+
+## Added 2026-12-03 (evening)
+- Phone: `tailscale serve --https=5481` forwards to a listener on 127.0.0.1:5481; only the MagicDNS host and its https origin are accepted, cookies are Secure.
+- `GET /api/art/<set>` -> `{code, state, set_name, set_image, cards: [{name, rarity, market_cents, img, id, number}], fetched_at, note}`; `GET /art/<name>.jpg` serves a saved picture (both behind the PIN on the phone).
+- Icons `/icon-180.png` `/icon-192.png` `/icon-512.png` `/icon-maskable.png` come from `<data>/brand/` when present, else `web/`.

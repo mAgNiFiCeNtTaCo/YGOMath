@@ -581,6 +581,91 @@
     return card;
   }
 
+  /* ---------- card art (pictures saved on the PC by the server from YGOPRODeck) ---------- */
+  var ART = {};   // set code -> { st: last answer, wait: [callbacks], polls: n }
+  function rarityClass(r) {
+    r = String(r || '').toLowerCase();
+    if (/starlight/.test(r)) return 'r-starlight';
+    if (/quarter century|platinum|ghost|collector|prismatic/.test(r)) return 'r-qcsr';
+    if (/secret/.test(r)) return 'r-secret';
+    if (/ultra|ultimate/.test(r)) return 'r-ultra';
+    if (/super/.test(r)) return 'r-super';
+    return '';
+  }
+  function shortRarity(r) {
+    var t = String(r || '');
+    var map = [[/starlight/i, 'STARLIGHT'], [/quarter century/i, 'QCSR'], [/platinum/i, 'PLAT'], [/ghost/i, 'GHOST'], [/collector/i, 'CR'],
+      [/prismatic/i, 'PRISM'], [/ultimate/i, 'ULTIMATE'], [/secret/i, 'SECRET'], [/ultra/i, 'ULTRA'], [/super/i, 'SUPER']];
+    for (var i = 0; i < map.length; i++) if (map[i][0].test(t)) return map[i][1];
+    return t.toUpperCase().slice(0, 9);
+  }
+  function safeArt(u) { return typeof u === 'string' && /^\/art\/[A-Za-z0-9-]+\.jpg$/.test(u) ? u : null; }
+  // Calls back with the art answer for a set now and again when a download in progress finishes. Never throws.
+  function loadArt(code, cb) {
+    if (!code || MOCK) { cb(null); return; }
+    var a = ART[code];
+    if (a && a.st && a.st.state !== 'fetching') { cb(a.st); return; }
+    if (!a) a = ART[code] = { st: null, wait: [], polls: 0, busy: false };
+    if (a.st) cb(a.st);
+    a.wait.push(cb);
+    if (a.busy) return;
+    a.busy = true;
+    (function ask() {
+      api('GET', '/api/art/' + encodeURIComponent(code)).then(function (st) {
+        a.st = st || null;
+        var again = st && st.state === 'fetching' && ++a.polls < 40;
+        var w = again ? a.wait.slice() : a.wait.splice(0);
+        w.forEach(function (f) { try { f(a.st); } catch (e) { /* a screen that went away */ } });
+        if (again) setTimeout(ask, 2500); else a.busy = false;
+      }, function () { a.busy = false; var w = a.wait.splice(0); w.forEach(function (f) { try { f(a.st); } catch (e) { /* ignore */ } }); });
+    })();
+  }
+  function artCards(st) { return st && Array.isArray(st.cards) ? st.cards.filter(function (c) { return c && safeArt(c.img); }) : []; }
+  function miniCard(c, big) {
+    return el('div', { class: 'mini-card ' + rarityClass(c.rarity) + (big ? ' big' : ''), title: c.name + (c.rarity ? ' · ' + c.rarity : '') },
+      el('img', { class: 'art', src: safeArt(c.img), alt: c.name || 'Card art', decoding: 'async' }),
+      el('span', { class: 'nm', text: c.name || '' }),
+      c.rarity ? el('span', { class: 'rr', text: shortRarity(c.rarity) }) : null,
+      isNum(c.market_cents) ? el('span', { class: 'pr', text: moneyShort(c.market_cents) }) : null);
+  }
+  function chaseStrip(st, big) {
+    var row = el('div', { class: 'chase', role: 'list', 'aria-label': 'Chase cards' });
+    artCards(st).forEach(function (c) { var m = miniCard(c, big); m.setAttribute('role', 'listitem'); row.appendChild(m); });
+    return row;
+  }
+  // A product banner: the set's booster picture behind its chase cards. Fills itself in when the art arrives.
+  function artHead(code) {
+    var head = el('div', { class: 'art-head' });
+    head.hidden = true;
+    loadArt(code, function (st) {
+      if (!st) return;
+      var img = safeArt(st.set_image);
+      if (img) head.style.backgroundImage = 'url("' + img + '")';
+      clear(head);
+      if (artCards(st).length) head.appendChild(chaseStrip(st));
+      head.hidden = !img && !artCards(st).length;
+    });
+    return head;
+  }
+  // The hit burst on the Live screen: a chase card of that rarity (or any) flips in and fades. Never blocks a tap.
+  function hitFx(rarity, code) {
+    var fx = $('#fx');
+    if (!fx) return;
+    var st = code && ART[code] ? ART[code].st : null, all = artCards(st);
+    var same = all.filter(function (c) { return rarityClass(c.rarity) && rarityClass(c.rarity) === rarityClass(rarity); });
+    var pool = same.length ? same : all, c = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+    var card = c
+      ? el('div', { class: 'fx-card ' + rarityClass(rarity) }, el('img', { src: safeArt(c.img), alt: '' }), el('span', { class: 'nm', text: c.name }))
+      : el('div', { class: 'fx-card noart ' + rarityClass(rarity) }, el('span', { class: 'nm', text: rarity || 'Hit' }));
+    clear(fx).appendChild(el('div', { class: 'burst' }));
+    fx.appendChild(el('div', { class: 'fx-wrap' }, el('div', { class: 'fx-title', text: 'Hit!' }), card,
+      c ? el('div', { class: 'fx-sub', text: rarity }) : null));
+    fx.hidden = false;
+    clearTimeout(hitFx.t);
+    hitFx.t = setTimeout(function () { fx.hidden = true; clear(fx); }, 1650);
+    try { if (navigator.vibrate) navigator.vibrate(40); } catch (e) { /* not on iPhone */ }
+  }
+
   /* ---------- tabs ---------- */
   function showTab(name) {
     if (TABS.indexOf(name) < 0) name = 'inventory';
@@ -639,7 +724,7 @@
         api('DELETE', '/api/batches/' + b.id).then(function () { toast('Batch removed. Its past sessions stay in History.'); return refreshState(); })
           .then(function () { renderInventory(); }, function (e) { del.disabled = false; toast(errText(e), true); });
       };
-      list.appendChild(el('div', { class: 'card' },
+      list.appendChild(el('div', { class: 'card product' }, b.set_code ? artHead(b.set_code) : null, el('div', { class: 'body' },
         el('h3', { text: b.name || 'Batch' }),
         el('p', { class: 'muted', text: [s ? s.name : b.set_code, num(b.quantity) + ' × ' + words(b.kind || 'other').toLowerCase(), b.created ? 'added ' + when(b.created) : ''].filter(Boolean).join(' · ') }),
         el('div', { class: 'kv' },
@@ -648,7 +733,7 @@
           el('div', {}, el('span', { class: 'k', text: 'Total cost' }), el('span', { class: 'v', text: money(b.total_cost_cents) }))),
         el('div', { class: 'row' },
           el('button', { class: 'btn primary', type: 'button', text: 'Plan a rip', onclick: function () { S.plan.batchId = b.id; store('plan.batch', b.id); go('plan'); } }),
-          el('button', { class: 'btn', type: 'button', text: 'Edit', onclick: function () { openForm(b); window.scrollTo(0, 0); } }), del)));
+          el('button', { class: 'btn', type: 'button', text: 'Edit', onclick: function () { openForm(b); window.scrollTo(0, 0); } }), del))));
     });
     if (editId != null && batchById(editId)) openForm(batchById(editId));
   }
@@ -729,6 +814,21 @@
     var info = el('p', { class: 'muted', text: batchLine(batch) });
     left.appendChild(el('div', { class: 'card' }, el('label', { class: 'label', text: '1. Which batch' }),
       batchPicker(batch.id, function (id) { S.plan.batchId = +id || id; store('plan.batch', S.plan.batchId); S.plan.result = null; renderPlan(); }), info));
+    if (batch.set_code) {
+      var pull = el('div', { class: 'card pull-card' });
+      pull.hidden = true;
+      left.appendChild(pull);
+      loadArt(batch.set_code, function (st) {
+        if (!pull.isConnected && pull.parentNode == null) return;
+        clear(pull);
+        var n = artCards(st).length;
+        pull.hidden = !n && !(st && st.state === 'fetching');
+        if (!n) { if (st && st.state === 'fetching') pull.appendChild(el('p', { class: 'muted', text: 'Fetching the card art for this set…' })); return; }
+        pull.appendChild(el('span', { class: 'label', text: 'Chase cards in ' + (st.set_name || batch.set_code) }));
+        pull.appendChild(chaseStrip(st, true));
+        pull.appendChild(el('p', { class: 'art-note', text: 'Best pulls first' + (artCards(st).some(function (c) { return isNum(c.market_cents); }) ? ', with market prices.' : '.') + ' Card art: YGOPRODeck.' }));
+      });
+    }
 
     var fcard = el('div', { class: 'card' }, el('span', { class: 'label', text: '2. Which format' }));
     var flist = el('div', { class: 'formats', role: 'radiogroup', 'aria-label': 'Format' });
@@ -774,7 +874,7 @@
         goBtn.disabled = true;
         goBtn.textContent = 'Working it out…';
         api('POST', '/api/plan', { batch_id: batch.id, format: format.id, params: r.params }).then(function (res) {
-          S.plan.result = { res: res, params: r.params, key: want };
+          S.plan.result = { res: res, params: r.params, key: want, fresh: true };
           drawPlanResult(right, batch, format);
           if (window.innerWidth < 1000) right.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, function (e) {
@@ -795,7 +895,9 @@
       right.appendChild(el('div', { class: 'card empty' }, el('p', { class: 'muted', text: 'Fill in your numbers and press "Work it out". The result shows expected profit, the range, and the chance of a loss.' })));
       return;
     }
-    right.appendChild(resultCard(pr.res));
+    var rc = resultCard(pr.res);
+    if (pr.fresh) { rc.classList.add('reveal'); pr.fresh = false; }
+    right.appendChild(rc);
     var err = el('p', { class: 'err', role: 'alert' });
     var start = el('button', { class: 'btn go big', type: 'button', text: 'Start a live session with this plan', onclick: function () {
       start.disabled = true;
@@ -1022,7 +1124,13 @@
     var head = el('div', { class: 'live-head' },
       el('div', { class: 'live-title' }, el('b', { text: s.batch_name }), el('span', { text: formatName(s.format) })),
       el('button', { class: 'btn small', type: 'button', text: 'Switch', onclick: function () { S.live.id = null; store('live.id', null); livePicker(root); } }));
-    var hero = el('div', { class: 'card live-hero' }, ui.profitLabel = el('span', { class: 'k', text: 'Profit so far' }), ui.profit, ui.vs);
+    var liveSet = (s.batch || {}).set_code || '';
+    var heroBg = el('div', { class: 'bg', 'aria-hidden': 'true' });
+    var hero = el('div', { class: 'card live-hero' }, heroBg, ui.profitLabel = el('span', { class: 'k', text: 'Profit so far' }), ui.profit, ui.vs);
+    loadArt(liveSet, function (st) {
+      var c = artCards(st)[0], img = c ? safeArt(c.img) : st ? safeArt(st.set_image) : null;
+      if (img) heroBg.style.backgroundImage = 'url("' + img + '")';
+    });
 
     // the sale row
     var lastPrice = store('live.price');
@@ -1073,7 +1181,7 @@
     if (!rar.length) rar = ['Ultra Rare', 'Secret Rare', 'Starlight Rare'];
     var hitRow = el('div', { class: 'hit-row' });
     rar.concat(['Other hit']).forEach(function (r) {
-      hitRow.appendChild(el('button', { class: 'btn hit', type: 'button', text: r, onclick: function () { postEvent({ type: 'hit', rarity: r }); } }));
+      hitRow.appendChild(el('button', { class: 'btn hit ' + rarityClass(r), type: 'button', text: r, onclick: function () { hitFx(r, liveSet); postEvent({ type: 'hit', rarity: r }); } }));
     });
     var hitCard = el('div', { class: 'card' }, el('span', { class: 'label', text: 'Hit! Tap the rarity' }), hitRow);
 
@@ -1392,10 +1500,11 @@
     if (phone && typeof phone === 'object') {
       var pcard = el('div', { class: 'card' }, el('h3', { text: 'Phone' }));
       var purl = phone.url || '';
-      if (phone.enabled === false || (!purl && phone.up === false)) {
+      if (purl) {
+        pcard.appendChild(el('p', {}, 'On your iPhone, with Tailscale on, open in Safari: ', el('b', { class: 'addr', text: purl })));
+        pcard.appendChild(el('p', { class: 'help', text: 'Then tap Share, then "Add to Home Screen": YGOMath opens like an app, full screen, with its own icon.' }));
+      } else {
         pcard.appendChild(el('p', { class: 'muted', text: phone.note || 'The phone page is off. It needs Tailscale running on this PC.' }));
-      } else if (purl) {
-        pcard.appendChild(el('p', {}, 'On your iPhone, with Tailscale on, open: ', el('b', { class: 'addr', text: purl })));
       }
       if (phone.pin) {
         pcard.appendChild(el('p', {}, 'PIN: ', el('b', { class: 'pin', text: phone.pin })));
@@ -1537,6 +1646,9 @@
     document.addEventListener('visibilitychange', function () { if (!document.hidden) livePoll(); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeSheet(); hideTip(); } });
     window.addEventListener('scroll', hideTip, { passive: true });
+    if (!MOCK && 'serviceWorker' in navigator && (location.protocol === 'https:' || /^(127\.0\.0\.1|localhost)$/.test(location.hostname))) {
+      navigator.serviceWorker.register('/sw.js').catch(function () { /* the app works without it */ });
+    }
     refreshState().then(function () {
       $('#boot').hidden = true;
       var want = location.hash.slice(1);

@@ -3,6 +3,39 @@
  "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
  "runs": [
   {
+   "title": "Home-screen app, card art, theme, Pot of Greed icon",
+   "date": "2026-12-03",
+   "summary": "One session (with one in-process helper for the art module) turned the page into a home-screen app over Tailscale https, added real card art and a Yu-Gi-Oh theme, and made the app icon from Pot of Greed's card art.",
+   "stages": [
+    {
+     "name": "Build",
+     "kind": "solo",
+     "sessions": [
+      {
+       "id": "478f7494",
+       "role": "Builder",
+       "start": "2026-12-03T13:00",
+       "end": "2026-12-03T18:50",
+       "did": "tailscale serve https phone, PWA, art.py + tests, theme.css, phone_shots.py, logo tries, Pot of Greed icon; 215 tests",
+       "outcome": "done",
+       "files": 30
+      }
+     ]
+    }
+   ],
+   "events": [
+    {
+     "at": "2026-12-03T17:23",
+     "until": "2026-12-03T17:25",
+     "text": "Restart, owner ran the admin phone setup"
+    }
+   ],
+   "lessons": [
+    "An image model ignored 'upside-down' in 16 of 16 pictures; painting over a drawn sketch (img2img) fixed the shape at once.",
+    "Owner wanted real Yu-Gi-Oh art, not lookalike fan art: offer real card art first for anything Yu-Gi-Oh."
+   ]
+  },
+  {
    "title": "Research, plan, build, two review rounds",
    "date": "2026-12-03",
    "summary": "Three research stations, an approved plan and contract, three build stations, a maths review panel, Opus fix and server-finish stations after the Fable limit, a re-check panel, then end-to-end check, slop check and install.",

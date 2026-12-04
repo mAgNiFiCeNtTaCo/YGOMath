@@ -14,11 +14,16 @@ it is to lose. Every number is an estimate from 10,000 simulated shows. Real sho
    **I checked the fees today**. Press **Update prices** for a set to get today's TCGplayer market prices.
 
 ## During the stream (on the iPhone)
-Open the phone address shown in Settings (Tailscale must be on, on the PC and the phone) and type the PIN.
+The first time: open the https address shown in Settings in Safari (Tailscale must be on, on the PC and the
+phone), type the PIN, then tap Share > **Add to Home Screen**. After that, tap the YGOMath icon: it opens full
+screen like an app and stays logged in for 30 days.
+
+Each product shows its chase cards (the best pulls, with market prices when known). The art is fetched once
+per set the first time you open it, so give it a few seconds.
 On **Live**, start a session from your plan, then:
 - **Pack sold:** type the price once; it stays for the next pack. Tap **New buyer** when it's someone's first
   purchase of the show (their shipping is part of Whatnot's 2.9%), **Same buyer** when it ships with an earlier order.
-- **Hit!** tap the rarity. **Giveaway**, **Refund**, and **Undo** for a wrong tap.
+- **Hit!** tap the rarity (a chase card of that rarity flips in for a second; it never blocks the next tap). **Giveaway**, **Refund**, and **Undo** for a wrong tap.
 - The big number is your profit so far; under it, what the estimate expected by now.
 
 ## After the stream

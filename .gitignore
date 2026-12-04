@@ -16,3 +16,5 @@ __pycache__/
 venv/
 # screenshots (test PINs, local addresses; 6 MB)
 specs/shots/
+# logo pictures (fan art and Konami card art): this PC only
+specs/logo/

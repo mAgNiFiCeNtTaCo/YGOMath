@@ -4,7 +4,8 @@
 
 What it does:
   1. Serves the page (web/) and the JSON API of CONTRACT.md section 2 on http://127.0.0.1:5480 (this PC only).
-  2. The phone listener: the same page on this PC's Tailscale address only (port 5481), behind a 6-digit PIN
+  2. The phone listener: 127.0.0.1:5481, reached only through Tailscale's https front door (`tailscale serve`,
+     https://<pc>.<tailnet>.ts.net:5481/, set up once by tools/phone_setup.py), behind a 6-digit PIN
      (made on first start, kept in data/phone.json, shown on the PC's Settings tab, never printed or logged).
   3. Keeps everything in data/ygomath.db (ygomath/db.py).
 
@@ -60,6 +61,8 @@ SESSIONS_LISTED = 200
 SIM_RUNS = 10000
 SIM_SEED = 20261202
 
+# Icons the owner can replace with ones made from card art; those live in <data>/brand, never in the repo.
+BRAND_FILES = {"icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable.png"}
 TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -132,6 +135,12 @@ class App:
         self.phone = None
         self.lock = threading.Lock()       # one live-event change at a time (PC and phone tap together)
         self.pc_server = None
+        try:                               # card art (YGOPRODeck pictures saved in <data>/art); optional
+            from . import art
+            self.art = art.Art(self.data, log=log)
+        except Exception as e:             # the calculator works without pictures
+            log("Card art is off: %s" % e)
+            self.art = None
 
     def db(self):
         return db.connect(self.data)
@@ -939,6 +948,27 @@ def tailscale_dns_name():
     return name if name.endswith(".ts.net") else None
 
 
+def tailscale_serving(dns, port):
+    """True when `tailscale serve` sends https://<dns>:<port>/ to http://127.0.0.1:<port> (the one-time phone setup,
+    tools/phone_setup.py). None when Tailscale can't be asked."""
+    exe = _tailscale_exe()
+    if not exe or not dns:
+        return None
+    try:
+        out = subprocess.run([exe, "serve", "status", "--json"], capture_output=True, text=True, timeout=8,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        conf = json.loads(out or "{}") or {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(conf, dict):
+        return None
+    tcp = (conf.get("TCP") or {}).get(str(port)) or {}
+    web = (conf.get("Web") or {}).get("%s:%d" % (dns, port)) or {}
+    root = ((web.get("Handlers") or {}).get("/") or {}) if isinstance(web, dict) else {}
+    want = {"http://127.0.0.1:%d" % port, "http://localhost:%d" % port, "127.0.0.1:%d" % port, "localhost:%d" % port}
+    return bool(tcp.get("HTTPS")) and str(root.get("Proxy", "")).rstrip("/") in want
+
+
 def tailscale_ip():
     """This PC's Tailscale IPv4 address (`tailscale ip -4`), or None."""
     exe = _tailscale_exe()
@@ -963,7 +993,8 @@ class Phone:
         self.path = Path(data_dir) / "phone.json"
         self.port = port
         self.lock = threading.Lock()
-        self.addr, self.note, self.dns = None, "Starting", None
+        self.addr, self.note, self.dns, self.served = None, "Starting", None, False
+        self.test = False
         self.fails, self.locked_until = 0, 0.0
         self.sessions = {}
         self.pin = None
@@ -1018,21 +1049,20 @@ class Phone:
         with self.lock:
             self.sessions.pop(token, None)
 
-    def set(self, addr, note, dns=None):
+    def set(self, addr, note, dns=None, served=False):
         with self.lock:
-            self.addr, self.note, self.dns = addr, note, dns
+            self.addr, self.note, self.dns, self.served = addr, note, dns, bool(served)
 
     def status(self, with_pin=False):
         with self.lock:
             urls = []
-            if self.addr:
-                if self.dns:
-                    urls.append("http://%s:%d/" % (self.dns, self.port))
-                if is_tailscale(self.addr):
-                    urls.append("http://%s:%d/" % (socket.gethostname().lower(), self.port))
-                urls.append("http://%s:%d/" % (self.addr, self.port))
+            if self.addr and self.dns and self.served:
+                urls.append("https://%s:%d/" % (self.dns, self.port))
+            elif self.addr and self.test:
+                urls.append("http://%s:%d/" % (self.addr, self.port))    # tests: the plain test listener
             out = {"enabled": True, "up": self.addr is not None, "note": self.note, "port": self.port,
                    "address": self.addr, "urls": urls, "url": urls[0] if urls else "",
+                   "served": self.served, "setup": "python tools\\phone_setup.py",
                    "locked": time.monotonic() < self.locked_until, "phones_logged_in": len(self.sessions)}
             if with_pin:
                 out["pin"] = self.pin
@@ -1040,42 +1070,55 @@ class Phone:
 
 
 def run_phone(app, fixed_host=None, stop=None):
-    """Keeps the phone listener on the Tailscale address: waits while Tailscale is off and follows the address
-    if it changes. fixed_host pins it to one address (tests only). stop: a threading.Event that ends it."""
+    """The phone listener: http on 127.0.0.1:<phone port> only. Tailscale's own `tailscale serve` (set up once,
+    tools/phone_setup.py) answers https://<pc>.<tailnet>.ts.net:<phone port>/ on the tailnet and hands requests to
+    it, so the phone gets a secure page it can install as a home-screen app, and nothing else on the network or the
+    internet reaches it. Requests must carry that exact ts.net name as Host (a page in a PC browser can't), then the
+    PIN. This loop keeps the name and the "is serve set up" answer fresh. fixed_host: tests only (that host is then
+    the one accepted Host). stop: a threading.Event that ends it."""
     phone, announced = app.phone, None
     stop = stop or threading.Event()
+    host = fixed_host or "127.0.0.1"
     while not stop.is_set():
-        ip = fixed_host or tailscale_ip()
-        if not ip:
-            phone.set(None, "Tailscale is off on this PC, so the phone page is off")
-            if announced != "off":
-                app.log("Phone page: no Tailscale address on this PC, so there is no phone listener (checking every %d s)."
-                        % PHONE_RECHECK)
-                announced = "off"
-            stop.wait(PHONE_RECHECK)
-            continue
         try:
-            httpd = Server((ip, phone.port), PhoneHandler)
+            httpd = Server((host, phone.port), PhoneHandler)
+            break
         except OSError as e:
-            phone.set(None, "Could not listen on %s:%d (%s)" % (ip, phone.port, e))
+            phone.set(None, "Could not listen on %s:%d (%s)" % (host, phone.port, e))
             if announced != "err":
-                app.log("Phone page: could not listen on %s:%d (%s)" % (ip, phone.port, e))
+                app.log("Phone page: could not listen on %s:%d (%s)" % (host, phone.port, e))
                 announced = "err"
             stop.wait(PHONE_RECHECK)
-            continue
-        httpd.app = app
-        # the one exact MagicDNS name the phone page answers to besides its address
-        httpd.dns_name = None if fixed_host else tailscale_dns_name()
-        phone.set(ip, "", httpd.dns_name)
-        app.log("Phone page: http://%s:%d/ (Tailscale only, PIN on the PC's Settings tab)" % (ip, phone.port))
-        announced = "up"
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        while not stop.is_set() and (fixed_host or tailscale_ip() == ip):
-            stop.wait(PHONE_RECHECK)
-        httpd.shutdown()
-        httpd.server_close()
-        if not stop.is_set():
-            app.log("Phone page: the Tailscale address changed, moving.")
+    else:
+        return
+    httpd.app = app
+    httpd.test_host = "%s:%d" % (fixed_host, phone.port) if fixed_host else None
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    while not stop.is_set():
+        if fixed_host:
+            phone.test = True
+            phone.set(host, "", None, False)
+        else:
+            dns = tailscale_dns_name()
+            served = tailscale_serving(dns, phone.port) if dns else None
+            httpd.dns_name = dns
+            if not dns:
+                note, state = "Tailscale is off on this PC, so the phone can't reach YGOMath", "off"
+            elif not served:
+                note, state = ("One-time setup needed: run  python tools\\phone_setup.py  and click Yes on the "
+                               "Windows box"), "setup"
+            else:
+                note, state = "", "up"
+            phone.set(host, note, dns, bool(served))
+            if announced != state:
+                app.log({"off": "Phone page: Tailscale is off on this PC (checking every %d s)." % PHONE_RECHECK,
+                         "setup": "Phone page: waiting for the one-time setup (python tools\\phone_setup.py).",
+                         "up": "Phone page: https://%s:%d/ (Tailscale only, PIN on the PC's Settings tab)"
+                               % (dns, phone.port)}[state])
+                announced = state
+        stop.wait(PHONE_RECHECK)
+    httpd.shutdown()
+    httpd.server_close()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1087,6 +1130,7 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 64
     app = None
     dns_name = None
+    test_host = None
 
     def server_bind(self):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -1125,6 +1169,7 @@ ROUTES = [
     ("GET", r"/api/pullrates/([A-Za-z0-9-]{2,16})", "api_pullrate", False),
     ("PUT", r"/api/pullrates/([A-Za-z0-9-]{2,16})", "api_pullrate_put", False),
     ("GET", r"/api/tuning", "api_tuning", False),
+    ("GET", r"/api/art/([A-Za-z0-9-]{2,16})", "api_art", False),
     ("POST", r"/api/login", "api_login", False),
     ("POST", r"/api/logout", "api_logout", False),
     ("POST", r"/api/quit", "api_quit", True),
@@ -1207,6 +1252,8 @@ class Handler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*", rel):
             return self.send_text(404, "Not found")
         full = paths.WEB / rel
+        if rel in BRAND_FILES and (self.app.data / "brand" / rel).is_file():
+            full = self.app.data / "brand" / rel          # the owner's icons from card art (tools/make_icons.py --art)
         ext = full.suffix.lower()
         if ext not in TYPES:
             return self.send_text(404, "Not found")
@@ -1215,6 +1262,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, NO_PAGE.encode("utf-8"), TYPES[".html"])
             return self.send_text(404, "Not found")
         self._send(200, full.read_bytes(), TYPES[ext], cache="no-cache")
+
+    def serve_art(self, name):
+        """A saved card picture (<data>/art/img). The name never changes its picture, so phones may keep it a week."""
+        full = self.app.art.file(name) if self.app.art else None
+        if full is None:
+            return self.send_text(404, "Not found")
+        self._send(200, full.read_bytes(), TYPES[".jpg"], cache="private, max-age=604800")
 
     # -- entry points ----------------------------------------------------------------------
     def do_GET(self):
@@ -1252,6 +1306,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.serve_web("index.html")
                 if path == "/login":
                     return self.serve_web("login.html")
+                if path.startswith("/art/"):
+                    return self.serve_art(path[5:])
                 return self.serve_web(path.lstrip("/"))
             self.api(method, path)
         except (ConnectionError, TimeoutError):
@@ -1447,6 +1503,19 @@ class Handler(BaseHTTPRequestHandler):
     def api_tuning(self, con, data):
         return tuning(self.app, con, price_code(self.qs("set_code"), allow_empty=True))
 
+    def api_art(self, con, data, code):
+        """The chase cards and booster picture of a set. The first ask starts the download in the background
+        (state 'fetching'); the page asks again until it is 'ready'."""
+        code = code.upper()
+        if self.app.art is None:
+            return {"code": code, "state": "none", "set_image": None, "cards": [], "note": "Card art is off."}
+        info = next((s for s in pullrates.all_sets(con) if s.get("code") == code), None)
+        if info is None:
+            return dict(self.app.art.status(code), state="none", note="This set isn't in the list, so there is no card art.")
+        rows, _info = prices.singles(con, code, self.app.newsbot_db, limit=400)
+        known = [{"name": r.get("name") or "", "rarity": r.get("rarity") or "", "market_cents": r.get("market_cents")} for r in rows]
+        return self.app.art.ensure(code, info.get("name") or code, known)
+
     def api_quit(self, con, data):
         if data:
             raise BadInput("Send {}.")
@@ -1456,18 +1525,26 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class PhoneHandler(Handler):
-    """The phone (http://<Tailscale name or address>:5481/): the same page and API after a PIN login.
-    Not for the phone: seeing or changing the PIN, the data folder path, stopping the server."""
+    """The phone (https://<pc>.<tailnet>.ts.net:5481/ through `tailscale serve`): the same page and API after a PIN
+    login. Not for the phone: seeing or changing the PIN, the data folder path, stopping the server."""
     phone = True
-    OPEN_FILES = {"login.html", "login.js", "login.css", "app.css", "icon.svg", "icon.png", "favicon.ico"}
+    # reachable before the PIN: the login page and what an iPhone fetches without cookies to install the app
+    OPEN_FILES = {"login.html", "login.js", "login.css", "app.css", "theme.css", "icon.svg", "favicon.ico",
+                  "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable.png"}
 
     def own_hosts(self):
-        host, port = self.server.server_address[:2]
-        hosts = {"%s:%d" % (host, port), "%s:%d" % (socket.gethostname().lower(), port)}
+        port = self.server.server_address[1]
+        if self.server.test_host:
+            return {self.server.test_host}
         dns = getattr(self.server, "dns_name", None)    # the exact name from Tailscale, not any <pc>.*.ts.net
-        if dns:
-            hosts.add("%s:%d" % (dns, port))
-        return hosts
+        return {"%s:%d" % (dns, port), dns} if dns else set()
+
+    def own_origins(self):
+        return {"https://%s" % h for h in self.own_hosts() if ":" in h} | \
+               ({"http://" + self.server.test_host} if self.server.test_host else set())
+
+    def secure(self):
+        return "" if self.server.test_host else "; Secure"
 
     def token(self):
         for part in (self.headers.get("Cookie") or "").split(";"):
@@ -1500,7 +1577,8 @@ class PhoneHandler(Handler):
             raise BadInput("Type the 6-digit PIN shown on the PC's Settings tab.")
         verdict, token = self.app.phone.login(data["pin"].strip())
         if verdict == "ok":
-            cookie = "%s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict" % (COOKIE, token, SESSION_DAYS * 86400)
+            cookie = "%s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict%s" % (COOKIE, token, SESSION_DAYS * 86400,
+                                                                          self.secure())
             return Reply(200, {"ok": True}, headers={"Set-Cookie": cookie})
         if verdict == "locked":
             return Reply(429, {"error": "Too many wrong PINs. Wait 5 minutes, or press New PIN on the PC's Settings tab."})
@@ -1509,7 +1587,7 @@ class PhoneHandler(Handler):
     def api_logout(self, con, data):
         self.app.phone.logout(self.token())
         return Reply(200, {"ok": True},
-                     headers={"Set-Cookie": "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict" % COOKIE})
+                     headers={"Set-Cookie": "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict%s" % (COOKIE, self.secure())})
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1551,10 +1629,10 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--phone-port", type=int, default=PHONE_PORT)
     ap.add_argument("--no-phone", action="store_true", help="no phone listener")
-    ap.add_argument("--phone-host", default=None, help=argparse.SUPPRESS)   # tests only: listen here instead of Tailscale
+    ap.add_argument("--phone-host", default=None, help=argparse.SUPPRESS)   # tests only: accept plain 127.0.0.1 requests
     args = ap.parse_args(argv)
-    if args.phone_host and args.phone_host != "127.0.0.1" and not is_tailscale(args.phone_host):
-        ap.error("--phone-host must be a Tailscale address (or 127.0.0.1 for tests)")
+    if args.phone_host and args.phone_host != "127.0.0.1":
+        ap.error("--phone-host is for tests and must be 127.0.0.1")
 
     def log(msg):
         print("%s  %s" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg), flush=True)

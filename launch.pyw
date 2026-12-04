@@ -3,7 +3,10 @@
     pythonw launch.pyw            start the server in the background (if it isn't running) and open YGOMath
     pythonw launch.pyw --stop     stop it
     pythonw launch.pyw --restart  stop, then start again (after an update)
-    pythonw launch.pyw --quiet    start without opening the browser
+    pythonw launch.pyw --quiet    start without opening the window
+
+The page opens in its own app window (Microsoft Edge's app mode: no tabs or address bar), or in the default
+browser when Edge isn't there.
 
 The server's messages go to <data folder>\\server.log (the data folder is the project's data folder).
 Tests set YGOMATH_PORT (never 5480) and YGOMATH_DATA, and YGOMATH_NO_DIALOG=1 to print instead of showing boxes.
@@ -111,6 +114,28 @@ def log_tail():
         return ""
 
 
+def edge():
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+        if base:
+            exe = os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe")
+            if os.path.isfile(exe):
+                return exe
+    return None
+
+
+def open_window():
+    """YGOMath in an app window of its own; the default browser if Edge is missing or fails."""
+    exe = edge()
+    if exe:
+        try:
+            subprocess.Popen([exe, "--app=" + URL, "--window-size=1280,900"], close_fds=True,
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+            return
+        except OSError:
+            pass
+    webbrowser.open(URL)
+
+
 def main():
     args = sys.argv[1:]
     if "--stop" in args:
@@ -134,7 +159,7 @@ def main():
         message("YGOMath did not start.\n\n" + log_tail(), error=True)
         return
     if "--quiet" not in args:
-        webbrowser.open(URL)
+        open_window()
 
 
 if __name__ == "__main__":

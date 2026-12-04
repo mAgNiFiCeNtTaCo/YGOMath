@@ -13,14 +13,15 @@ Needs only Python 3.14 (already on this PC). Nothing else is installed.
 
 1. Make the shortcuts (Desktop and Start menu "YGOMath", plus "Stop YGOMath"):
    `python tools\install.py`
-2. For the phone (once): `python tools\phone_firewall.py` prints one command. Run it in PowerShell as
-   administrator (Start menu, type PowerShell, right-click, Run as administrator, paste, Enter). It lets only
-   Tailscale devices reach port 5481.
+2. For the phone (once, after YGOMath is running): `python tools\phone_setup.py` prints one line. Paste it into
+   PowerShell and click Yes on the Windows box. It asks Tailscale to put a secure https address in front of the
+   phone page (`tailscale serve`, only your own Tailscale devices can open it). `--check` says whether it worked.
 
 ## Run
-- Double-click **YGOMath** on the Desktop. The program starts in the background (no window) and opens
-  http://127.0.0.1:5480/ in the browser.
-- Phone: with Tailscale on, open the address shown on the Settings tab and type the PIN shown there.
+- Double-click **YGOMath** on the Desktop. The program starts in the background and opens
+  http://127.0.0.1:5480/ in a window of its own (Microsoft Edge's app mode).
+- Phone: with Tailscale on, open the https address shown on the Settings tab in Safari, type the PIN shown there,
+  then Share > **Add to Home Screen**. From then on YGOMath opens like an app: full screen, its own icon.
 - Stop it: Start menu, **Stop YGOMath** (or `pythonw launch.pyw --stop`). After an update:
   `pythonw launch.pyw --restart`.
 - By hand, with a console: `python -m ygomath.server` (`--port`, `--phone-port`, `--no-phone`, `--data`).
@@ -31,7 +32,12 @@ Needs only Python 3.14 (already on this PC). Nothing else is installed.
 - `ygomath/server.py`, `db.py`, `prices.py`, `pullrates.py`: the server, the database, prices, pull rates.
 - `ygomath/defaults.json`: fee defaults, each with its source and the date it was read.
   `ygomath/pull_rates.json`: pull rates per set, each with its source.
-- `web/`: the page. `data/` (not shared): the database `ygomath.db`, the phone PIN `phone.json`, the log.
+- `web/`: the page and the home-screen app files (`manifest.webmanifest`, `sw.js`, icons drawn by
+  `tools/make_icons.py`). `data/` (not shared): the database `ygomath.db`, the phone PIN `phone.json`, the log,
+  and `art/` (card pictures).
+- Card art: the chase cards and booster picture of each set come from YGOPRODeck (https://ygoprodeck.com,
+  thanks to them), downloaded once to `data/art/` and shown from there. The card art belongs to Konami; it stays
+  on this PC and is never part of this repository.
 - Prices come from TCGCSV (a free daily copy of TCGplayer's prices; https://tcgcsv.com, thanks to its maker) and,
   read-only, from the Yugioh_NewsBot price database on this PC.
 
