@@ -133,7 +133,7 @@ class Suggestions(unittest.TestCase):
         out = compare(BOX2, FEES, None, LOSING, runs=400, suggest_params={"sell_sealed": sealed})
         s = out["suggestions"]
         self.assertTrue(s["all_lose"])
-        least = max(out["results"], key=lambda r: r["expected"]["net_profit_cents"])
+        least = max(out["results"], key=lambda r: r["expected"]["profit_per_pack_cents"])
         self.assertEqual(s["least_loss"], least["format"])
         self.assertIn("smallest loss", s["note"])
         kinds = {(i["kind"], i["format"]) for i in s["items"]}
@@ -158,11 +158,22 @@ class Suggestions(unittest.TestCase):
         out = compare(BOX2, FEES, None, both, runs=200, suggest_params={"sell_sealed": {}})
         self.assertNotIn("format", {i["kind"] for i in out["suggestions"]["items"]})
 
+    def test_smallest_loss_is_per_pack(self):
+        # one box as a pack break against both boxes as single packs, at the same losing price per pack
+        out = compare(BOX2, FEES, None, {"single_packs": {"price_low_cents": 200, "price_typical_cents": 200,
+                                                          "price_high_cents": 200},
+                                         "pack_break": {"slot_price_typical_cents": 190}}, runs=200)
+        by = {r["format"]: r["expected"] for r in out["results"]}
+        self.assertLess(by["pack_break"]["packs_used"], by["single_packs"]["packs_used"])
+        self.assertGreater(by["pack_break"]["net_profit_cents"], by["single_packs"]["net_profit_cents"])  # smaller
+        self.assertEqual(out["suggestions"]["least_loss"], "single_packs")                             # per pack
+        self.assertIn("a pack", out["suggestions"]["note"])
+
     def test_a_loss_that_only_shrinks_says_so(self):
         out = compare(BOX2, FEES, None, {"single_packs": LOSING["single_packs"]}, runs=200,
                       suggest_params={"sell_sealed": {"box_price_typical_cents": 6900}})
         sealed = [i for i in out["suggestions"]["items"] if i["format"] == "sell_sealed"]
-        self.assertTrue(sealed and sealed[0]["text"].startswith("Loses less: "))
+        self.assertTrue(sealed and sealed[0]["text"].startswith("Loses less per pack: "))
 
 
 if __name__ == "__main__":

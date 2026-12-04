@@ -12,7 +12,8 @@ it is to lose. Every number is an estimate from 10,000 simulated shows. Real sho
    makes the most on an average show. **◆ Lowest risk** is the one least likely to lose money. When **every**
    format you ticked loses money, a card on top lists what could help, each worked out with the same maths: a
    higher price (with how much higher), singles at a higher share of market, or selling the boxes sealed. Only
-   changes that lose less than your best format are listed. **Try it on Plan** copies the suggested prices into
+   changes that lose less **per pack** than your best format are listed (per pack, because a break of one box and
+   single packs of the whole batch use different numbers of packs). **Try it on Plan** copies the suggested prices into
    that format's numbers. A higher price only helps if buyers really pay it.
 4. **Settings:** check the fees once a month (a red banner reminds you after 30 days), then press
    **I checked the fees today**. Press **Update prices** for a set to get today's TCGplayer market prices.

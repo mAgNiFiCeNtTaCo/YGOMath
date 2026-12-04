@@ -2212,7 +2212,10 @@ def _suggestions(batch, fees, pull_entry, params_by_format, results, runs, seed,
     ranked = [r for r in results if r.get("allowed") and "error" not in r and r["format"] != "giveaway_plan"]
     if not ranked or any(r["expected"]["net_profit_cents"] >= 0 for r in ranked):
         return None
-    least = max(ranked, key=lambda r: r["expected"]["net_profit_cents"])
+    # formats can use different numbers of packs (a break of one box, single packs of the whole batch): the
+    # smallest loss is judged per pack, the fair way to put them side by side
+    per_pack = lambda r: r["expected"]["profit_per_pack_cents"]  # noqa: E731
+    least = max(ranked, key=lambda r: (per_pack(r), r["expected"]["net_profit_cents"]))
     items = []
 
     def tried(fid, params, kind, text_fn, extra):
@@ -2222,10 +2225,10 @@ def _suggestions(batch, fees, pull_entry, params_by_format, results, runs, seed,
             return
         net, p_loss = r["expected"]["net_profit_cents"], r["sim"]["p_loss"]
         item = {"kind": kind, "format": fid, "label": _spec(fid)["name"], "params": r["params"],
-                "expected_cents": net, "p_loss": p_loss, "p10_cents": r["sim"]["p10_cents"],
+                "expected_cents": net, "per_pack_cents": r["expected"]["profit_per_pack_cents"], "p_loss": p_loss, "p10_cents": r["sim"]["p10_cents"],
                 "p90_cents": r["sim"]["p90_cents"]}
         item.update(extra)
-        item["text"] = ("Loses less: " if net < 0 else "") + text_fn(item, r) + (f" Expected {fmt_money(net)} (range {fmt_money(item['p10_cents'])} to "
+        item["text"] = ("Loses less per pack: " if net < 0 else "") + text_fn(item, r) + (f" Expected {fmt_money(net)} (range {fmt_money(item['p10_cents'])} to "
                                         f"{fmt_money(item['p90_cents'])}), {_fmt_pct(p_loss)} chance of a loss.")
         items.append(item)
 
@@ -2271,9 +2274,10 @@ def _suggestions(batch, fees, pull_entry, params_by_format, results, runs, seed,
     good = sorted([i for i in items if i["expected_cents"] >= 0],
                   key=lambda i: (i["kind"] != "format", i.get("to_cents", 0) / max(1, i.get("from_cents", 1))
                                  if i["kind"] == "price" else 0, -i["expected_cents"]))
-    other = sorted([i for i in items if i["expected_cents"] < 0 and i["expected_cents"] > least["expected"]["net_profit_cents"]],
-                   key=lambda i: -i["expected_cents"])
-    least_words = f"{least['label']} ({fmt_money(least['expected']['net_profit_cents'])})"
+    other = sorted([i for i in items if i["expected_cents"] < 0 and i["per_pack_cents"] > per_pack(least)],
+                   key=lambda i: -i["per_pack_cents"])
+    least_words = (f"{least['label']} ({fmt_money(per_pack(least))} a pack, "
+                   f"{fmt_money(least['expected']['net_profit_cents'])} in all)")
     if good:
         note = (f"Every format you picked loses money at these prices; the smallest loss is {least_words}. These changes "
                 "would stop the loss on average (still estimates):")

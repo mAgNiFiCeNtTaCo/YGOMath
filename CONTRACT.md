@@ -160,8 +160,9 @@ buyer's first and later orders) and the steps with this rip's numbers.
 "p90_cents", "text", "from_cents"/"to_cents" | "from_bps"/"to_bps"}]}}`; lowest risk = smallest p_loss, ties broken
 by highest p10. Suggestions only when every ranked format loses: each priced format at its break-even x 1.1
 rounded up to 25 cents (low/high scaled with it), singles at break-even share + 5 points, and Sell sealed with
-`suggest_params["sell_sealed"]` when it wasn't compared; listed when they don't lose, or lose less than the best
-format (text starts "Loses less: "), at most 5. The server passes the market-priced sealed params.
+`suggest_params["sell_sealed"]` when it wasn't compared; listed when they don't lose, or lose less per pack than
+the best format (text starts "Loses less per pack: "), at most 5. The smallest loss (`least_loss`) is judged by
+profit per pack: formats may use different numbers of packs. The server passes the market-priced sealed params.
 
 ### 1.7 Live + history
 Event dicts (stored by Server, in order): `{"type":"sale","price_cents","new_buyer":bool,"packs":1}`,
