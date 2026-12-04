@@ -81,6 +81,8 @@ class Finder(unittest.TestCase):
         out = calc.find_formats(BOX, FEES, None, {}, runs=100)
         self.assertFalse(out["market_known"])
         self.assertIn("No market price", out["price_cap"])
+        self.assertIn("no market price is saved", out["note"])
+        self.assertNotIn("The best makes", out["note"])
 
     def test_losing_batch_points_to_hold(self):
         dear = dict(BOX, price_paid_cents=40000)                             # $16.67 a pack against $2.50

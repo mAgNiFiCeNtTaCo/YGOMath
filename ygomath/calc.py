@@ -2615,13 +2615,16 @@ def find_formats(batch, fees, pull_entry=None, market=None, runs=FIND_RUNS, seed
         if oc["available"] < 1 or bid == ctx.get("id"):
             continue
         om = others.get(bid)
-        o_base = om if isinstance(om, int) and om > 0 else oc["cpp"]
+        o_known = isinstance(om, int) and om > 0
+        o_base = om if o_known else oc["cpp"]
+        basis_words = ("their market prices" if known and o_known else "your cost" if not known and not o_known
+                       else f"the market price of {ctx['name'] if known else oc['name']} and your cost of the other")
         for a, b in ((1, 1), (2, 1), (1, 2)):
             low, typ, high = _trio(base * a + o_base * b, ty, lo, hi)
             add("bundles", {"packs_per_lot": a, "mix": [{"batch_id": bid, "packs": b}], "mode": "auction",
                             "lot_price_low_cents": low, "lot_price_typical_cents": typ, "lot_price_high_cents": high},
                 f"Mixed lots of {a} {ctx['name']} + {b} {oc['name']} by auction at about {fmt_money(typ)} a lot "
-                f"({ty / 100:g}% of their market prices)")
+                f"({ty / 100:g}% of {basis_words})")
             cands[-1][1]["_mix_note"] = (f"Mixing doesn't make a pack worth more: the lot does well or badly with "
                                          f"{oc['name']}, which cost you {fmt_money(int(oc['cpp'] + 0.5))} a pack.")
 
@@ -2656,6 +2659,10 @@ def find_formats(batch, fees, pull_entry=None, market=None, runs=FIND_RUNS, seed
            "pack: press Update prices on the Settings tab for real ones.")
     if not picked:
         note = "Nothing could be worked out for this batch."
+    elif not known:
+        note = (f"Tried {len(items)} ways, but no market price is saved for this set, so every idea assumes buyers "
+                f"pay {lo / 100:g}% to {hi / 100:g}% of what you paid, which may be far from what they really pay. "
+                "Press Update prices on the Settings tab, then try again.")
     elif picked[0]["per_pack_cents"] >= 0:
         note = (f"Tried {len(items)} ways. The best makes {fmt_money(picked[0]['per_pack_cents'])} a pack on average. "
                 "Still estimates: what buyers pay decides it.")
