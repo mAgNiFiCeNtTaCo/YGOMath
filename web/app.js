@@ -1071,11 +1071,11 @@
     var root = clear($('#tab-compare'));
     root.appendChild(el('h2', { text: 'Compare formats' }));
     if (!batches().length) { root.appendChild(noBatches('Then you can compare formats for it.')); return; }
-    if (!batchById(compareState.batchId)) compareState.batchId = (batchById(S.plan.batchId) || batches()[0]).id;
+    if (!batchById(compareState.batchId)) compareState.batchId = (batchById(store('compare.batch')) || batchById(S.plan.batchId) || batches()[0]).id;
     var batch = batchById(compareState.batchId);
     root.appendChild(el('p', { class: 'lead', text: 'The same batch in every format, side by side. Each format uses the numbers you last typed for it on the Plan tab.' }));
     var card = el('div', { class: 'card' }, el('label', { class: 'label', text: 'Batch' }),
-      batchPicker(batch.id, function (id) { compareState.batchId = +id || id; compareState.out = null; renderCompare(); }),
+      batchPicker(batch.id, function (id) { compareState.batchId = +id || id; store('compare.batch', compareState.batchId); compareState.out = null; renderCompare(); }),
       el('p', { class: 'muted', text: batchLine(batch) }));
     root.appendChild(card);
     var out = el('div');
@@ -1090,9 +1090,20 @@
     loadRates(batch.set_code).then(function (rates) {
       if (S.tab !== 'compare') return;
       var ready = [];
+      // the ticks you left last time (saved on this device); the first time, every format that is ready
+      var ticked = store('compare.ticked');
+      function saveTicks() {
+        var kept = (Array.isArray(ticked) ? ticked : []).filter(function (id) {
+          return !ready.some(function (r) { return r.f.id === id; });   // a format not ready now keeps its tick
+        });
+        ready.forEach(function (r) { if (r.cb.checked) kept.push(r.f.id); });
+        ticked = kept;
+        store('compare.ticked', kept);
+      }
       formats().filter(function (f) { return f.allowed !== false; }).forEach(function (f) {
         var has = !!store('form.' + f.id), read = buildForm(f, { rarities: rarityNames(rates) }).read();
-        var cb = el('input', { type: 'checkbox', checked: read.ok, disabled: !read.ok });
+        var on = read.ok && (Array.isArray(ticked) ? ticked.indexOf(f.id) !== -1 : true);
+        var cb = el('input', { type: 'checkbox', checked: on, disabled: !read.ok, onchange: saveTicks });
         if (read.ok) ready.push({ f: f, cb: cb, params: read.params });
         listBox.appendChild(el('div', { class: 'checkrow' },
           el('label', { class: 'check' }, cb, el('span', { text: f.name })),
