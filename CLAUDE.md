@@ -18,7 +18,8 @@ stream; History of real against predicted. The owner is not a programmer: explai
   `pullrates.py` + `pull_rates.json` (21 products), `defaults.json` (fees with source + date), `paths.py`,
   `history.py` (TCGCSV monthly price archives -> box price per set, for Hold or sell; the maths is `calc.learn_hold`
   / `calc.hold_advice`; the format finder is `calc.find_formats`).
-- `web/`: the page (vanilla JS, no libraries); `mock.js` = canned answers for `?mock=1`.
+- `web/`: the page (vanilla JS, no libraries); `mock.js` = canned answers for `?mock=1`. Tabs: Inventory, Plan,
+  Compare, Live, Pulls (cards already ripped: `calc.pulls_value`, table `pulls`, schema 2), History, Settings.
 - `launch.pyw` (no-window start/stop), `tools/install.py` (shortcuts), `tools/phone_setup.py` (+ `.ps1`: one-time admin
   `tailscale serve --https=5481`; `--check`), `tools/make_icons.py` (drawn icons into web/, needs Pillow, dev only; `--art <jpg>` makes the owner's icons from card art into `data/brand/`, which the server serves instead), `tools/logo_art.py` + `tools/paint_logo.py` (logo candidates into gitignored `specs/logo/`), `tools/build_pull_rates.py` (research JSON -> `ygomath/pull_rates.json`), `tools/build_portable.py` (the download:
   `dist/YGOMath-<version>.zip` with python.org's signed embeddable Python; checks nothing personal is inside, then tests
@@ -30,7 +31,7 @@ stream; History of real against predicted. The owner is not a programmer: explai
 ## Commands
 - Start / stop: Desktop "YGOMath" (or `pythonw launch.pyw`), Start menu "Stop YGOMath" (`pythonw launch.pyw --stop`),
   after code changes `pythonw launch.pyw --restart` (ask the owner first: it may be in use on a stream).
-- Tests: `python -m unittest discover -s tests` (264, no internet); `python tests\e2e_check.py` (real server on port
+- Tests: `python -m unittest discover -s tests` (273, no internet); `python tests\e2e_check.py` (real server on port
   5487, throwaway data folder, screenshots to `specs/shots/e2e-*.png`).
 - PC http://127.0.0.1:5480/, phone at https://<MagicDNS name>:5481/ through `tailscale serve` (listener on 127.0.0.1:5481). Test ports 5482-5489.
 
@@ -63,4 +64,7 @@ stream; History of real against predicted. The owner is not a programmer: explai
   leave-one-set-out check: market-wide swings make that one look better than it is.
 - py7zr loads the Cryptodome package at import even for plain archives; `history.load_py7zr` puts stand-ins in its
   place (nothing is installed). The portable zip has no py7zr: its Hold card says so.
-- Never `sed -i` a CRLF file here: Git Bash's sed rewrote all of calc.py to LF (2026-12-03).
+- Never `sed -i` a CRLF file here: Git Bash's sed rewrote all of calc.py to LF (2026-12-03), and sw.js again
+  (2026-12-04). Use a Python byte replace.
+- CSS class names are global: `.pull-card` is Plan's chase-cards box; the Pulls tab's card buttons are `.pick-card`.
+  Grep a new class name in web/ before using it.

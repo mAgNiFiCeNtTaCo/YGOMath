@@ -257,6 +257,27 @@ purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4
   fees today" button; price list with dates and manual entry; pull rates per set with source/confirmed flags.
 - Read the `dataviz` skill before drawing the chart.
 
+## Added 2026-12-04: Pulls tab
+- Schema 2 adds table `pulls` (id, set_code, number, name, rarity, bulk 0/1, qty, own_price_cents, price_seen_cents,
+  added, updated; unique on set_code + number + rarity + name + bulk: adding the same card again adds to its qty).
+- `calc.pulls_value(rows, fees, settings) -> {"rows": [{"qty", "market_cents", "own_price_cents", "kind": "single" |
+  "to_bulk" | "bulk" | "unpriced", "price_cents", "net_cents", "net_each_cents", + for singles "fees_cents",
+  "shipping_cents", "net_low_cents", "net_high_cents", "source"}], "totals": {"cards", "sold_cards", "bulk_cards",
+  "unpriced_cards", "market_cents", "sale_cents", "fees_cents", "shipping_cents", "bulk_value_cents",
+  "net_low_cents", "net_cents", "net_high_cents"}, "settings"}`; settings (`calc.PULLS_DEFAULTS`): sell_low/typical/
+  high_bps 7000/8500/10000, min_single_cents 100, bulk_cents 0, cards_per_buyer 1. Fees per card are
+  `_avg_order_fees` (a buyer's first and later orders); the seller's shipping + supplies are split over
+  cards_per_buyer.
+- `GET /api/pulls` -> {rows (with id, set_code, number, name, rarity, bulk, market_from "today" | "last seen"),
+  totals, by_set: [{set_code, name, totals, prices}], settings}. Market price per card: the set's singles today
+  (number + rarity, else name + rarity, else a unique number), else the price seen when it was added.
+- `GET /api/pulls/cards?set_code=&q=` -> {cards: [{number, name, rarity, market_cents, presale}] (60 at most, most
+  valuable first, every word of q in name/number/rarity), count, prices}.
+- `POST /api/pulls` {set_code, number, name, rarity, qty=1, own_price_cents} or {set_code, bulk: true, qty};
+  a card with no known price needs own_price_cents. `PUT /api/pulls/<id>` {qty, own_price_cents (null clears)},
+  `DELETE /api/pulls/<id>`, `POST /api/pulls/clear` {set_code?}, `PUT /api/pulls/settings` {...}. All answer the
+  full `GET /api/pulls` view.
+
 ## Added 2026-12-03 (late): format finder, price history, Hold or sell
 - `POST /api/find` {batch_id} -> calc.find_formats (the owner's other batches with packs left go in for mixed lots;
   market prices from the price basis, history=False).

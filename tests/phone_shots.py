@@ -109,6 +109,19 @@ def main():
     if learned.is_file():
         (data / "history").mkdir()
         shutil.copy2(learned, data / "history" / "history.db")
+    sys.path.insert(0, str(ROOT))
+    from ygomath import db as ydb                       # a few card prices (made up) for the Pulls tab
+    ydb.init(data)
+    con = ydb.connect(data)
+    with ydb.tx(con):
+        for number, name, rarity, cents in (("BETB-EN001", "Brave Dragon", "Starlight Rare", 18500),
+                                            ("BETB-EN001", "Brave Dragon", "Secret Rare", 4200),
+                                            ("BETB-EN014", "Valiant Knight", "Ultra Rare", 650),
+                                            ("BETB-EN030", "Shield Maiden", "Super Rare", 120),
+                                            ("BETB-EN060", "Common Guy", "Common", 8)):
+            ydb.put_price(con, {"set_code": "BETB", "source": "tcgcsv", "kind": "single", "name": name,
+                                "number": number, "rarity": rarity, "market_cents": cents, "low_cents": cents})
+    con.close()
     srv = subprocess.Popen([sys.executable, "-m", "ygomath.server", "--port", str(PORT), "--no-phone", "--data", str(data)],
                            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     edge = None
@@ -191,6 +204,18 @@ def main():
         js("[...document.querySelectorAll('button')].find(b => /compare/i.test(b.textContent))?.click()")
         time.sleep(6)
         shot("compare")
+        go(BASE + "/#pulls", 2)
+        js("document.querySelector('#tab-pulls select').value = 'BETB'; document.querySelector('#tab-pulls select').dispatchEvent(new Event('change'))")
+        time.sleep(3)
+        for i in (0, 1, 1, 2):
+            js("document.querySelectorAll('.pick-card')[%d].click()" % i)
+            time.sleep(0.8)
+        js("[...document.querySelectorAll('button')].find(b => b.textContent === 'Add bulk').click()")
+        time.sleep(1)
+        shot("pulls", full=True)
+        go(BASE + "/#compare", 1)
+        js("[...document.querySelectorAll('button')].find(b => /compare/i.test(b.textContent))?.click()")
+        time.sleep(5)
         js("[...document.querySelectorAll('button')].find(b => b.textContent === 'Find a format').click()")
         time.sleep(6)
         js("[...document.querySelectorAll('button')].find(b => b.textContent === 'Hold or sell?').click()")

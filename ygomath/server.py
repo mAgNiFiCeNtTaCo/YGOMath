@@ -809,6 +809,185 @@ def _brief(r):
             "summary": r.get("summary"), "params": r.get("params")}
 
 
+# ---------------------------------------------------------------------------------------------
+# Pulls: cards already ripped and what they'd bring as singles
+# ---------------------------------------------------------------------------------------------
+PULLS_SETTING = "pulls"
+BULK_NAME = "Bulk cards"
+
+
+def _card_key(name, number, rarity):
+    return (str(number or "").strip().upper(), str(rarity or "").strip().lower(), str(name or "").strip().lower())
+
+
+def _price_lookup(rows):
+    """Three ways to find a card's price row: number + rarity, name + rarity, number alone (only when unique)."""
+    by_nr, by_namer, by_n = {}, {}, {}
+    for r in rows:
+        n, rar, nm = _card_key(r.get("name"), r.get("number"), r.get("rarity"))
+        by_nr.setdefault((n, rar), r)
+        by_namer.setdefault((nm, rar), r)
+        by_n.setdefault(n, []).append(r)
+    return by_nr, by_namer, by_n
+
+
+def _find_price(lookup, p):
+    by_nr, by_namer, by_n = lookup
+    n, rar, nm = _card_key(p["name"], p["number"], p["rarity"])
+    r = by_nr.get((n, rar)) or by_namer.get((nm, rar))
+    if r is None and n and len(by_n.get(n, [])) == 1:
+        r = by_n[n][0]
+    return r
+
+
+def pulls_settings(app, con):
+    return app.calc.pulls_settings(db.get_setting(con, PULLS_SETTING, {}))
+
+
+def pulls_view(app, con):
+    stored = db.list_pulls(con)
+    fees_obj = fees_for_calc(app, load_fees(app, con))
+    settings = pulls_settings(app, con)
+    lookups, infos = {}, {}
+    for code in sorted({p["set_code"] for p in stored}):
+        rows, info = prices.singles(con, code, app.newsbot_db, limit=5000)
+        lookups[code], infos[code] = _price_lookup(rows), info
+    calc_rows = []
+    for p in stored:
+        market, source = None, None
+        if not p["bulk"]:
+            hit = _find_price(lookups[p["set_code"]], p)
+            if hit is not None and hit.get("market_cents"):
+                market, source = hit["market_cents"], "today"
+            elif p["price_seen_cents"]:
+                market, source = p["price_seen_cents"], "last seen"
+        p["market_cents"], p["market_from"] = market, source
+        calc_rows.append({"qty": p["qty"], "market_cents": market, "own_price_cents": p["own_price_cents"],
+                          "bulk": bool(p["bulk"])})
+    value = plain(app.calc.pulls_value(calc_rows, fees_obj, settings))
+    out_rows = []
+    for p, v in zip(stored, value["rows"]):
+        out_rows.append({"id": p["id"], "set_code": p["set_code"], "number": p["number"], "name": p["name"],
+                         "rarity": p["rarity"], "bulk": bool(p["bulk"]), "market_from": p["market_from"],
+                         "updated": p["updated"], **v})
+    by_set = []
+    for code in sorted({p["set_code"] for p in stored}):
+        part = [r for p, r in zip(stored, calc_rows) if p["set_code"] == code]
+        t = plain(app.calc.pulls_value(part, fees_obj, settings))["totals"]
+        info = infos.get(code) or {}
+        by_set.append({"set_code": code, "name": _set_name(con, code), "totals": t,
+                       "prices": {"source": SOURCE_NAMES.get(info.get("source"), info.get("source")),
+                                  "taken_at": info.get("taken_at"), "old": bool(info.get("old"))}})
+    return {"rows": out_rows, "totals": value["totals"], "by_set": by_set, "settings": value["settings"]}
+
+
+def _set_name(con, code):
+    info = next((s for s in pullrates.all_sets(con) if s.get("code") == code), None)
+    return (info or {}).get("name") or code
+
+
+def pull_cards(app, con, code, q):
+    """The cards of a set to pick from, most valuable first, filtered by name, number or rarity."""
+    code = price_code(code)
+    rows, info = prices.singles(con, code, app.newsbot_db, limit=5000)
+    words = [w for w in str(q or "").lower().split() if w]
+    found = []
+    for r in rows:
+        hay = " ".join(str(r.get(k) or "") for k in ("name", "number", "rarity")).lower()
+        if all(w in hay for w in words):
+            found.append({"number": r.get("number") or "", "name": r.get("name") or "", "rarity": r.get("rarity") or "",
+                          "market_cents": r.get("market_cents"), "presale": bool(r.get("presale"))})
+        if len(found) >= 60:
+            break
+    return {"set_code": code, "name": _set_name(con, code), "cards": found, "count": len(rows),
+            "prices": {"source": SOURCE_NAMES.get(info.get("source"), info.get("source")),
+                       "taken_at": info.get("taken_at"), "old": bool(info.get("old"))}}
+
+
+def _text(data, key, label, limit=120, required=False):
+    v = data.get(key)
+    if v is None:
+        v = ""
+    if not isinstance(v, str):
+        raise BadInput("%s must be text." % label)
+    v = " ".join(v.split())[:limit]
+    if required and not v:
+        raise BadInput("Type the card's %s." % label.lower())
+    return v
+
+
+def _whole(data, key, label, minimum=0, maximum=db.MAX_PULL_QTY, default=None):
+    v = data.get(key, default)
+    if isinstance(v, bool) or not isinstance(v, int) or not minimum <= v <= maximum:
+        raise BadInput("%s must be a whole number from %d to %s." % (label, minimum, "{:,}".format(maximum)))
+    return v
+
+
+def _price_or_none(data, key):
+    v = data.get(key)
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 100_000_000:
+        raise BadInput("A price must be whole cents above 0.")
+    return v
+
+
+def pull_add(app, con, data):
+    only_keys(data, {"set_code", "number", "name", "rarity", "qty", "bulk", "own_price_cents"})
+    code = price_code(data.get("set_code"))
+    bulk = data.get("bulk") is True
+    qty = _whole(data, "qty", "How many", minimum=1, default=1)
+    if bulk:
+        number, name, rarity, own = "", BULK_NAME, "", None
+    else:
+        name = _text(data, "name", "Name", required=True)
+        number = _text(data, "number", "Number", limit=40).upper()
+        rarity = _text(data, "rarity", "Rarity", limit=80)
+        own = _price_or_none(data, "own_price_cents")
+    seen = None
+    if not bulk:
+        rows, _info = prices.singles(con, code, app.newsbot_db, limit=5000)
+        hit = _find_price(_price_lookup(rows), {"name": name, "number": number, "rarity": rarity})
+        seen = hit.get("market_cents") if hit else None
+        if hit is None and own is None:
+            raise BadInput("YGOMath has no price for that card. Type what you think it sells for.")
+    with db.tx(con):
+        db.add_pull(con, code, number, name, rarity, qty, bulk=bulk, own_price_cents=own, price_seen_cents=seen)
+    return pulls_view(app, con)
+
+
+def pull_change(app, con, data, pull_id):
+    only_keys(data, {"qty", "own_price_cents"})
+    if db.get_pull(con, pull_id) is None:
+        raise NotFound("That card is no longer in your pulls.")
+    qty = _whole(data, "qty", "How many") if "qty" in data else None
+    own, clear = None, False
+    if "own_price_cents" in data:
+        own = _price_or_none(data, "own_price_cents")
+        clear = own is None
+    with db.tx(con):
+        db.update_pull(con, pull_id, qty=qty, own_price_cents=own, clear_own_price=clear)
+    return pulls_view(app, con)
+
+
+def pull_clear(app, con, data):
+    only_keys(data, {"set_code"})
+    code = price_code(data.get("set_code"), allow_empty=True) if data.get("set_code") else None
+    with db.tx(con):
+        db.clear_pulls(con, code)
+    return pulls_view(app, con)
+
+
+def pull_settings_put(app, con, data):
+    only_keys(data, set(app.calc.PULLS_DEFAULTS))
+    merged = dict(db.get_setting(con, PULLS_SETTING, {}) or {})
+    merged.update(data)
+    clean = app.calc.pulls_settings(merged)
+    with db.tx(con):
+        db.set_setting(con, PULLS_SETTING, clean)
+    return pulls_view(app, con)
+
+
 def summarize(app, session, events):
     """The maths module's running totals for a session, always with the fees the session STARTED with."""
     summary = plain(app.calc.live_summary(list(events), fees_for_calc(app, session["fees"]),
@@ -1347,6 +1526,13 @@ ROUTES = [
     ("POST", r"/api/sessions/" + ID + r"/end", "api_session_end", False),
     ("POST", r"/api/find", "api_find", False),
     ("GET", r"/api/history", "api_history", False),
+    ("GET", r"/api/pulls", "api_pulls", False),
+    ("GET", r"/api/pulls/cards", "api_pulls_cards", False),
+    ("POST", r"/api/pulls", "api_pull_add", False),
+    ("POST", r"/api/pulls/clear", "api_pulls_clear", False),
+    ("PUT", r"/api/pulls/settings", "api_pulls_settings", False),
+    ("PUT", r"/api/pulls/" + ID, "api_pull_change", False),
+    ("DELETE", r"/api/pulls/" + ID, "api_pull_delete", False),
     ("POST", r"/api/history/learn", "api_history_learn", False),
     ("POST", r"/api/hold", "api_hold", False),
     ("GET", r"/api/settings", "api_settings", False),
@@ -1632,6 +1818,27 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_history(self, con, data):
         return history_view(self.app)
+
+    def api_pulls(self, con, data):
+        return pulls_view(self.app, con)
+
+    def api_pulls_cards(self, con, data):
+        return pull_cards(self.app, con, self.qs("set_code"), self.qs("q"))
+
+    def api_pull_add(self, con, data):
+        return pull_add(self.app, con, data)
+
+    def api_pull_change(self, con, data, pull_id):
+        return pull_change(self.app, con, data, int(pull_id))
+
+    def api_pull_delete(self, con, data, pull_id):
+        return pull_change(self.app, con, {"qty": 0}, int(pull_id))
+
+    def api_pulls_clear(self, con, data):
+        return pull_clear(self.app, con, data)
+
+    def api_pulls_settings(self, con, data):
+        return pull_settings_put(self.app, con, data)
 
     def api_history_learn(self, con, data):
         return history_learn(self.app)

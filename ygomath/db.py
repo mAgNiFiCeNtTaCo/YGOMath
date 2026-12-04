@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 
 from . import paths
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 KINDS = ("box", "case", "pack", "tin", "other")
 
 MIGRATIONS = {
@@ -90,6 +90,23 @@ MIGRATIONS = {
         json TEXT NOT NULL,
         updated TEXT NOT NULL
     );
+    """,
+    # 2026-12-04: the Pulls tab, cards already ripped and how many of each
+    2: """
+    CREATE TABLE pulls (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        set_code TEXT NOT NULL,
+        number TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL,
+        rarity TEXT NOT NULL DEFAULT '',
+        bulk INTEGER NOT NULL DEFAULT 0,
+        qty INTEGER NOT NULL,
+        own_price_cents INTEGER,
+        price_seen_cents INTEGER,
+        added TEXT NOT NULL,
+        updated TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX pulls_card ON pulls (set_code, number, rarity, name, bulk);
     """,
 }
 
@@ -180,6 +197,58 @@ def set_setting(con, key, value):
     """Call inside tx(con)."""
     con.execute("INSERT INTO settings (key, json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET json = excluded.json",
                 (key, json.dumps(value)))
+
+
+# ---------------------------------------------------------------------------------------------
+# pulls (the Pulls tab)
+# ---------------------------------------------------------------------------------------------
+MAX_PULL_QTY = 100_000
+
+
+def list_pulls(con):
+    return [dict(r) for r in con.execute("SELECT * FROM pulls ORDER BY set_code, bulk, updated DESC, id DESC")]
+
+
+def get_pull(con, pull_id):
+    r = con.execute("SELECT * FROM pulls WHERE id = ?", (pull_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def add_pull(con, set_code, number, name, rarity, qty, bulk=False, own_price_cents=None, price_seen_cents=None):
+    """Add qty of a card (the same card again adds to its count). Call inside tx(con). Returns the row id."""
+    now = now_iso()
+    row = con.execute("SELECT id, qty FROM pulls WHERE set_code = ? AND number = ? AND rarity = ? AND name = ? "
+                      "AND bulk = ?", (set_code, number, rarity, name, int(bool(bulk)))).fetchone()
+    if row:
+        con.execute("UPDATE pulls SET qty = ?, updated = ?, price_seen_cents = COALESCE(?, price_seen_cents), "
+                    "own_price_cents = COALESCE(?, own_price_cents) WHERE id = ?",
+                    (min(MAX_PULL_QTY, row["qty"] + qty), now, price_seen_cents, own_price_cents, row["id"]))
+        return row["id"]
+    cur = con.execute("INSERT INTO pulls (set_code, number, name, rarity, bulk, qty, own_price_cents, price_seen_cents, "
+                      "added, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      (set_code, number, name, rarity, int(bool(bulk)), min(MAX_PULL_QTY, qty), own_price_cents,
+                       price_seen_cents, now, now))
+    return cur.lastrowid
+
+
+def update_pull(con, pull_id, qty=None, own_price_cents=None, clear_own_price=False):
+    """Call inside tx(con). qty 0 removes the card."""
+    if qty == 0:
+        con.execute("DELETE FROM pulls WHERE id = ?", (pull_id,))
+        return
+    if qty is not None:
+        con.execute("UPDATE pulls SET qty = ?, updated = ? WHERE id = ?", (min(MAX_PULL_QTY, qty), now_iso(), pull_id))
+    if own_price_cents is not None or clear_own_price:
+        con.execute("UPDATE pulls SET own_price_cents = ?, updated = ? WHERE id = ?",
+                    (None if clear_own_price else own_price_cents, now_iso(), pull_id))
+
+
+def clear_pulls(con, set_code=None):
+    """Call inside tx(con). Every card, or one set's."""
+    if set_code:
+        con.execute("DELETE FROM pulls WHERE set_code = ?", (set_code,))
+    else:
+        con.execute("DELETE FROM pulls")
 
 
 # ---------------------------------------------------------------------------------------------

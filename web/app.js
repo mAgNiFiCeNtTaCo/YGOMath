@@ -5,7 +5,7 @@
   'use strict';
 
   var MOCK = /[?&]mock=1/.test(location.search);
-  var TABS = ['inventory', 'plan', 'compare', 'live', 'history', 'settings'];
+  var TABS = ['inventory', 'plan', 'compare', 'live', 'pulls', 'history', 'settings'];
   var S = {
     state: null, tab: null,
     plan: { batchId: null, formatId: null, form: null, result: null },
@@ -1357,6 +1357,177 @@
     out.appendChild(el('p', { class: 'est', text: 'Estimates from ' + runs + ' simulated shows each. "Lowest risk" is the smallest chance of a loss. Real shows vary.' }));
   }
 
+  /* ---------- Pulls: cards already ripped, and what they'd bring as singles ---------- */
+  var pullsState = { view: null, found: null, timer: null };
+  function pullSets() {
+    var seen = {}, out = [];
+    batches().forEach(function (b) { if (b.set_code && !seen[b.set_code]) { seen[b.set_code] = 1; out.push({ code: b.set_code, name: b.name }); } });
+    sets().forEach(function (s) { if (s.code && !seen[s.code]) { seen[s.code] = 1; out.push({ code: s.code, name: s.name || s.code }); } });
+    return out;
+  }
+  function renderPulls() {
+    var root = clear($('#tab-pulls'));
+    root.appendChild(el('h2', { text: 'Pulls' }));
+    root.appendChild(el('p', { class: 'lead', text: 'The cards you ripped and how many of each. The total is what they\'d bring sold one by one on Whatnot, after its fees. Saved here and on your phone.' }));
+    var totalBox = el('div'), listBox = el('div'), err = el('p', { class: 'err', role: 'alert' });
+    var setsList = pullSets();
+    var code = store('pulls.set');
+    if (!setsList.some(function (s) { return s.code === code; })) code = setsList.length ? setsList[0].code : null;
+
+    // add cards
+    var addCard = el('div', { class: 'card pulls-add' });
+    if (!setsList.length) {
+      addCard.appendChild(el('p', { text: 'Add a batch with a set code on Inventory first, so YGOMath knows which set\'s cards to show.' }));
+    } else {
+      var pick = el('select', { 'aria-label': 'Set' });
+      setsList.forEach(function (s) { pick.appendChild(el('option', { value: s.code, text: s.code + ' – ' + s.name, selected: s.code === code })); });
+      var q = el('input', { type: 'text', enterkeyhint: 'search', placeholder: 'Card name, number or rarity', autocomplete: 'off', 'aria-label': 'Find a card' });
+      var found = el('div', { class: 'pull-found' }), foundNote = el('p', { class: 'help' });
+      pick.onchange = function () { code = pick.value; store('pulls.set', code); q.value = ''; search(); };
+      q.addEventListener('input', function () { clearTimeout(pullsState.timer); pullsState.timer = setTimeout(search, 250); });
+      function search() {
+        var want = code + '|' + q.value;
+        api('GET', '/api/pulls/cards?set_code=' + encodeURIComponent(code) + '&q=' + encodeURIComponent(q.value)).then(function (d) {
+          if (S.tab !== 'pulls' || want !== code + '|' + q.value) return;
+          clear(found);
+          (d.cards || []).forEach(function (c) {
+            found.appendChild(el('button', { class: 'pick-card', type: 'button', onclick: function () { addPull({ set_code: code, number: c.number, name: c.name, rarity: c.rarity, qty: 1 }, c.name); } },
+              el('span', { class: 'nm', text: c.name }),
+              el('span', { class: 'meta', text: [c.rarity, c.number].filter(Boolean).join(' · ') }),
+              el('span', { class: 'pr', text: isNum(c.market_cents) ? money(c.market_cents) : '?' })));
+          });
+          var p = d.prices || {};
+          foundNote.textContent = d.count ? 'Tap a card to add one. Most valuable first. ' + num(d.count) + ' priced cards' + (p.source ? ', prices from ' + p.source : '') + (p.taken_at ? ' (' + String(p.taken_at).slice(0, 10) + ')' : '') + (p.old ? ', old: press Update prices on Settings' : '') + '.'
+            : 'No card prices are saved for this set yet. Press Update prices on the Settings tab, or add a card by hand below.';
+        }, function (e) { foundNote.textContent = errText(e); });
+      }
+      var bulkN = el('input', { type: 'text', inputmode: 'numeric', value: '10', 'aria-label': 'Bulk cards to add', class: 'bulk-n' });
+      var hn = el('input', { type: 'text', placeholder: 'Card name', 'aria-label': 'Card name' });
+      var hr = el('input', { type: 'text', placeholder: 'Rarity (optional)', 'aria-label': 'Rarity' });
+      var hp = el('input', { type: 'text', inputmode: 'decimal', placeholder: 'What it sells for, e.g. 12.50', 'aria-label': 'Price' });
+      add(addCard, [
+        el('span', { class: 'label', text: 'Set' }), pick,
+        el('span', { class: 'label', text: 'Find a card' }), q, foundNote, found,
+        el('div', { class: 'bulkrow' }, el('span', { text: 'Bulk (commons and cheap cards):' }), bulkN,
+          el('button', { class: 'btn small', type: 'button', text: 'Add bulk', onclick: function () {
+            var r = parseWhole(bulkN.value);
+            if (r.msg || !(r.value > 0)) { err.textContent = 'Type how many bulk cards, like 10.'; return; }
+            addPull({ set_code: code, bulk: true, qty: r.value }, r.value + ' bulk cards');
+          } })),
+        el('details', { class: 'more' }, el('summary', { text: 'A card that isn\'t in the list' }),
+          el('div', { class: 'fields' }, hn, hr, hp,
+            el('button', { class: 'btn small', type: 'button', text: 'Add this card', onclick: function () {
+              var pr = parseMoney(hp.value);
+              if (!hn.value.trim()) { err.textContent = 'Type the card\'s name.'; return; }
+              if (pr.msg || !(pr.value > 0)) { err.textContent = 'Type what the card sells for, like 12.50.'; return; }
+              addPull({ set_code: code, name: hn.value.trim(), rarity: hr.value.trim(), qty: 1, own_price_cents: pr.value }, hn.value.trim());
+              hn.value = ''; hr.value = ''; hp.value = '';
+            } }))),
+        err]);
+      search();
+    }
+    root.appendChild(totalBox);
+    root.appendChild(addCard);
+    root.appendChild(listBox);
+
+    function addPull(body, what) {
+      err.textContent = '';
+      api('POST', '/api/pulls', body).then(function (v) { pullsState.view = v; draw(); toast('Added ' + what + '.'); }, function (e) { err.textContent = errText(e); });
+    }
+    function change(id, body) {
+      api('PUT', '/api/pulls/' + id, body).then(function (v) { pullsState.view = v; draw(); }, function (e) { toast(errText(e), true); });
+    }
+    function draw() {
+      var v = pullsState.view || {}, t = v.totals || {}, rows = v.rows || [];
+      clear(totalBox);
+      var s = v.settings || {};
+      var hero = el('div', { class: 'card pulls-total' },
+        el('span', { class: 'label', text: 'You\'d take home about' }),
+        el('div', { class: 'big', text: money(t.net_cents || 0) }),
+        el('p', { class: 'muted', text: 'Range ' + money(t.net_low_cents || 0) + ' to ' + money(t.net_high_cents || 0) + ' (cards selling at ' + pct(s.sell_low_bps) + ' to ' + pct(s.sell_high_bps) + ' of market; typical ' + pct(s.sell_typical_bps) + '). An estimate, not a promise.' }),
+        el('table', { class: 'tbl' }, el('tbody', {},
+          tr('Cards', num(t.cards || 0) + (t.bulk_cards ? ' (' + num(t.bulk_cards) + ' bulk)' : '')),
+          tr('Market value', money(t.market_cents || 0)),
+          tr('Sold one by one', money(t.sale_cents || 0) + ' for ' + num(t.sold_cards || 0) + ' card' + (t.sold_cards === 1 ? '' : 's')),
+          tr('Whatnot fees', '-' + money(t.fees_cents || 0)),
+          t.shipping_cents ? tr('Your shipping and supplies', '-' + money(t.shipping_cents)) : null,
+          t.bulk_cards ? tr('Bulk', money(t.bulk_value_cents || 0) + (s.bulk_cents ? '' : ' (bulk is set to $0 a card)')) : null,
+          tr('Take home', money(t.net_cents || 0), 'head'))),
+        t.unpriced_cards ? el('p', { class: 'err', text: num(t.unpriced_cards) + ' card' + (t.unpriced_cards === 1 ? ' has' : 's have') + ' no price and count as $0: give them your own price below.' }) : null);
+      totalBox.appendChild(hero);
+      if ((v.by_set || []).length > 1) {
+        var sb = el('tbody');
+        v.by_set.forEach(function (x) { sb.appendChild(tr(x.set_code + ' – ' + x.name, money(x.totals.net_cents) + ' (' + num(x.totals.cards) + ' cards)')); });
+        hero.appendChild(el('h4', { text: 'By set' }));
+        hero.appendChild(el('table', { class: 'tbl' }, sb));
+      }
+      clear(listBox);
+      var lc = el('div', { class: 'card' }, el('h3', { text: 'Your pulls' }));
+      if (!rows.length) lc.appendChild(el('p', { class: 'muted', text: 'Nothing yet. Tap a card above each time you pull one.' }));
+      rows.forEach(function (r) {
+        var priceWords = r.kind === 'bulk' ? 'bulk, ' + money(r.price_cents) + ' each'
+          : r.kind === 'unpriced' ? 'no price'
+          : r.kind === 'to_bulk' ? 'sells for ' + money(r.price_cents) + ': under your cutoff, goes to bulk'
+          : 'sells for ' + money(r.price_cents) + (r.source === 'yours' ? ' (your price)' : ' (' + pct(s.sell_typical_bps) + ' of ' + money(r.market_cents) + (r.market_from === 'last seen' ? ', last price seen' : '') + ')');
+        var own = el('input', { type: 'text', inputmode: 'decimal', placeholder: 'Your price', value: isNum(r.own_price_cents) ? TYPES.cents.show(r.own_price_cents) : '', 'aria-label': 'Your own sale price for ' + r.name });
+        var line = el('div', { class: 'pull-row' },
+          el('div', { class: 'who' },
+            el('span', { class: 'nm', text: r.name }),
+            el('span', { class: 'meta', text: [r.set_code, r.rarity, r.number].filter(Boolean).join(' · ') }),
+            el('span', { class: 'meta', text: priceWords })),
+          el('div', { class: 'qty' },
+            el('button', { class: 'btn small', type: 'button', text: '−', 'aria-label': 'One less ' + r.name, onclick: function () {
+              if (r.qty === 1 && !window.confirm('Remove ' + r.name + ' from your pulls?')) return;
+              change(r.id, { qty: r.qty - 1 });
+            } }),
+            el('span', { class: 'n', text: num(r.qty) }),
+            el('button', { class: 'btn small', type: 'button', text: '+', 'aria-label': 'One more ' + r.name, onclick: function () { change(r.id, { qty: r.qty + 1 }); } })),
+          el('div', { class: 'val', text: isNum(r.net_cents) ? money(r.net_cents) : '—' }));
+        if (!r.bulk) {
+          line.appendChild(el('details', { class: 'own' }, el('summary', { text: isNum(r.own_price_cents) ? 'Your price: ' + money(r.own_price_cents) : 'Set your own price' }),
+            el('div', { class: 'bulkrow' }, own,
+              el('button', { class: 'btn small', type: 'button', text: 'Save', onclick: function () {
+                if (!own.value.trim()) { change(r.id, { own_price_cents: null }); return; }
+                var pr = parseMoney(own.value);
+                if (pr.msg || !(pr.value > 0)) { toast('Type a price like 12.50, or leave it empty to use the market price.', true); return; }
+                change(r.id, { own_price_cents: pr.value });
+              } }))));
+        }
+        lc.appendChild(line);
+      });
+      if (rows.length) {
+        lc.appendChild(el('button', { class: 'btn', type: 'button', text: 'Clear all pulls', onclick: function () {
+          if (!window.confirm('Remove every card from your pulls? This can\'t be undone.')) return;
+          api('POST', '/api/pulls/clear', {}).then(function (v2) { pullsState.view = v2; draw(); }, function (e) { toast(errText(e), true); });
+        } }));
+      }
+      listBox.appendChild(lc);
+      listBox.appendChild(settingsCard(s));
+    }
+    function settingsCard(s) {
+      var specs = [
+        { key: 'sell_low_bps', label: 'Low sale price (share of market)', type: 'bps' },
+        { key: 'sell_typical_bps', label: 'Typical sale price (share of market)', type: 'bps' },
+        { key: 'sell_high_bps', label: 'High sale price (share of market)', type: 'bps' },
+        { key: 'min_single_cents', label: 'Cheapest card you sell on its own', type: 'cents', help: 'A card that would sell for less goes to bulk.' },
+        { key: 'bulk_cents', label: 'What a bulk card is worth to you', type: 'cents', help: 'Per card. 0 if you don\'t sell bulk.' },
+        { key: 'cards_per_buyer', label: 'Cards per buyer', type: 'int', help: 'How many cards one buyer wins in a show, on average: they share one shipping charge.' }];
+      var fields = specs.map(function (p) { return makeField(p, (TYPES[p.type] || TYPES.float).show(s[p.key])); });
+      var e2 = el('p', { class: 'err', role: 'alert' });
+      var save = el('button', { class: 'btn small', type: 'button', text: 'Save', onclick: function () {
+        var body = {}, ok = true;
+        fields.forEach(function (f) { var r = f.read(); if (!r.ok) ok = false; else if (!r.omit) body[f.key] = r.value; });
+        if (!ok) return;
+        api('PUT', '/api/pulls/settings', body).then(function (v) { pullsState.view = v; draw(); toast('Saved.'); }, function (e) { e2.textContent = errText(e); });
+      } });
+      return el('details', { class: 'card more' }, el('summary', { text: 'How the total is worked out' }),
+        el('p', { class: 'help', text: 'Each card sells at the typical share of its TCGplayer market price (or your own price), minus Whatnot\'s fees on that sale. The same starting guesses as Rip and sell singles: change them to what your singles really sell for.' }),
+        el('div', { class: 'fields' }, fields.map(function (f) { return f.node; })), e2, save);
+    }
+    if (pullsState.view) draw();
+    api('GET', '/api/pulls').then(function (v) { if (S.tab !== 'pulls') return; pullsState.view = v; draw(); }, function (e) { err.textContent = errText(e); });
+  }
+
   /* ---------- sessions: read whatever shape the server sends ---------- */
   function normEvent(row) {
     var ev = row && (row.event || row.json || row.data) || row || {};
@@ -1971,7 +2142,7 @@
     });
   }
 
-  var RENDER = { inventory: function () { renderInventory(); }, plan: renderPlan, compare: renderCompare, live: renderLive, history: renderHistory, settings: renderSettings };
+  var RENDER = { inventory: function () { renderInventory(); }, plan: renderPlan, compare: renderCompare, live: renderLive, pulls: renderPulls, history: renderHistory, settings: renderSettings };
 
   /* ---------- start ---------- */
   function boot() {

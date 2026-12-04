@@ -3,7 +3,7 @@
    - Card art (/art/...) is kept once fetched: a picture's name never changes its content.
    - The API (/api/...) and the page itself always go to the PC: live numbers are never stored on the phone. */
 'use strict';
-var SHELL = 'ygomath-shell-v7';
+var SHELL = 'ygomath-shell-v8';
 var ART = 'ygomath-art-v1';
 var SHELL_FILES = ['/app.css', '/theme.css', '/app.js', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest'];
 

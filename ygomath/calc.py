@@ -2853,6 +2853,104 @@ def hold_advice(model, code, kind, price_now_cents, today=None, set_name=None, p
                         "to": model["to_day"]}}
 
 
+# --------------------------------------------------------------------------- pulls (cards already ripped)
+
+PULLS_DEFAULTS = {"sell_low_bps": 7000, "sell_typical_bps": 8500, "sell_high_bps": 10000, "min_single_cents": 100,
+                  "bulk_cents": 0, "cards_per_buyer": 1}
+
+
+def pulls_settings(raw=None):
+    """The Pulls tab's settings, checked; missing ones take PULLS_DEFAULTS (the same guesses as Rip and sell singles)."""
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for k, default in PULLS_DEFAULTS.items():
+        v = raw.get(k, default)
+        if v is None or v == "":
+            v = default
+        if k.endswith("_bps"):
+            out[k] = _bps(v, "Sale price (share of market)", k)
+        elif k == "cards_per_buyer":
+            out[k] = _count(v, "Cards per buyer", k, minimum=1, maximum=1000)
+        else:
+            out[k] = _cents(v, "Price", k)
+    if not out["sell_low_bps"] <= out["sell_typical_bps"] <= out["sell_high_bps"]:
+        raise ValidationError("The low, typical and high sale shares must go up in that order.", "sell_typical_bps")
+    return out
+
+
+def pulls_value(rows, fees, settings=None):
+    """What the cards you pulled would bring, sold one by one on Whatnot.
+
+    rows: [{"qty", "market_cents" (or None), "own_price_cents" (or None: your own sale price per card),
+            "bulk": bool (a bulk counter, valued at the bulk price)}].
+    A card sells at its own price, else at a share of its market price (low / typical / high). A card whose typical
+    sale price is under the cutoff goes to bulk. Whatnot's fees are worked out per card (averaged over a buyer's first
+    order, which carries the shipping charge, and the later ones); your shipping label and supplies are shared by the
+    cards in one shipment. Returns {"rows": [...per row...], "totals": {...}}; money in whole cents."""
+    f = _fees(fees)
+    s = pulls_settings(settings)
+    per_buyer = s["cards_per_buyer"]
+    ship_each = (f.seller_shipping_cents + f.supplies_cents) / per_buyer
+    rc = lambda x: int(math.floor(x + 0.5))  # noqa: E731
+    keys = ("sell_low_bps", "sell_typical_bps", "sell_high_bps")
+    tot = {"cards": 0, "sold_cards": 0, "bulk_cards": 0, "unpriced_cards": 0, "market_cents": 0, "sale_cents": 0,
+           "fees_cents": 0, "shipping_cents": 0, "bulk_value_cents": 0,
+           "net_low_cents": 0, "net_cents": 0, "net_high_cents": 0}
+    out = []
+    for r in rows or ():
+        qty = _count(r.get("qty"), "Quantity", "qty", minimum=0, maximum=1_000_000)
+        market = r.get("market_cents")
+        market = market if isinstance(market, int) and not isinstance(market, bool) and market > 0 else None
+        own = r.get("own_price_cents")
+        own = own if isinstance(own, int) and not isinstance(own, bool) and own > 0 else None
+        row = {"qty": qty, "market_cents": market, "own_price_cents": own}
+        tot["cards"] += qty
+        if market:
+            tot["market_cents"] += qty * market
+        if r.get("bulk"):
+            row.update(kind="bulk", price_cents=s["bulk_cents"], net_each_cents=s["bulk_cents"],
+                       net_cents=qty * s["bulk_cents"])
+            tot["bulk_cards"] += qty
+            tot["bulk_value_cents"] += qty * s["bulk_cents"]
+            for k in ("net_low_cents", "net_cents", "net_high_cents"):
+                tot[k] += qty * s["bulk_cents"]
+            out.append(row)
+            continue
+        if own is None and market is None:
+            row.update(kind="unpriced", price_cents=None, net_each_cents=None, net_cents=None)
+            tot["unpriced_cards"] += qty
+            out.append(row)
+            continue
+        prices_ = [own] * 3 if own else [max(1, rc(market * s[k] / 10000)) for k in keys]
+        if prices_[1] < s["min_single_cents"]:
+            row.update(kind="to_bulk", price_cents=prices_[1], net_each_cents=s["bulk_cents"],
+                       net_cents=qty * s["bulk_cents"])
+            tot["bulk_cards"] += qty
+            tot["bulk_value_cents"] += qty * s["bulk_cents"]
+            for k in ("net_low_cents", "net_cents", "net_high_cents"):
+                tot[k] += qty * s["bulk_cents"]
+            out.append(row)
+            continue
+        nets = []
+        for price in prices_:
+            fee = _avg_order_fees(price, f, per_buyer)
+            nets.append((rc(qty * fee), rc(qty * ship_each), qty * price - rc(qty * fee) - rc(qty * ship_each)))
+        fee_c, ship_c, net_c = nets[1]
+        row.update(kind="single", price_cents=prices_[1], fees_cents=fee_c, shipping_cents=ship_c, net_cents=net_c,
+                   net_each_cents=rc(net_c / qty) if qty else rc(prices_[1] - _avg_order_fees(prices_[1], f, per_buyer)
+                                                                - ship_each),
+                   net_low_cents=nets[0][2], net_high_cents=nets[2][2], source="yours" if own else "market")
+        tot["sold_cards"] += qty
+        tot["sale_cents"] += qty * prices_[1]
+        tot["fees_cents"] += fee_c
+        tot["shipping_cents"] += ship_c
+        tot["net_low_cents"] += nets[0][2]
+        tot["net_cents"] += net_c
+        tot["net_high_cents"] += nets[2][2]
+        out.append(row)
+    return {"rows": out, "totals": tot, "settings": s}
+
+
 # --------------------------------------------------------------------------- live + history
 
 def live_summary(events, fees, cost_per_pack_cents, prediction=None):

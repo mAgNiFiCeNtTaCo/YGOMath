@@ -90,6 +90,19 @@ On **Live**, start a session from your plan, then:
   winner also bought and it ships in their package).
 - **Pack battles** and **hit-or-refund** offers are greyed out: Whatnot's rules don't allow them.
 
+## Pulls tab: what the cards you ripped are worth
+A running total of the singles you pulled, kept on the PC and the phone alike.
+- Pick the set, then tap a card each time you pull one (the list starts with the most valuable; type a name,
+  number or rarity to find others). Use **−** and **+** to fix a count; a count going to 0 removes the card.
+- **Add bulk** counts commons and cheap cards in one go. A card that isn't in the list (no price saved yet, or
+  a new set) goes in under **A card that isn't in the list**, with what you think it sells for.
+- **Set your own price** on any card when you know what it really goes for; it then ignores the market price.
+- The top shows what you'd take home: each card at 85% of its TCGplayer market price (or your price) minus
+  Whatnot's fees on that sale, with a range from 70% to 100% of market. A card that would sell under $1 goes to
+  bulk. Change these under **How the total is worked out**; they're the same starting guesses as Rip and sell
+  singles. It's an estimate, not a promise: it assumes every card sells.
+- **Clear all pulls** empties the list when you've sold them (it asks first).
+
 ## Find a format and Hold or sell (Compare tab)
 - **Find a format** tries about 20 ways to sell the batch and lists the best by profit per pack: single packs at
   several prices, bundles of 2, 3, 5 and 10 packs, lots mixed with each of your other batches, pack breaks, rip and
