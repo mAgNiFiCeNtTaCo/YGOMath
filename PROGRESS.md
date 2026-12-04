@@ -12,7 +12,7 @@ the iPhone during a stream; History of real against predicted.
 - Look: dark duel-arena theme (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
   booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
   real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
-- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.1.0).
+- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.1.1 built; 1.1.0 published).
 - Tests: 230 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
   pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
@@ -21,6 +21,22 @@ the iPhone during a stream; History of real against predicted.
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
+### 2026-12-04: Compare remembers ticks, page updates itself, download 1.1.1
+- Compare tab keeps the formats you ticked and the batch (saved on the device, `compare.ticked` /
+  `compare.batch`); a format that isn't ready keeps its tick for later. Checked in Edge: ticks survive a reload.
+- Owner's phone showed "Break-even: none found" for Rip and sell singles while the API gave 147.62%: the page was
+  an old cached copy (the service worker served the saved app.js first and refreshed it in the background, so the
+  first start after an update ran old code; a home-screen app left open kept it longer). Now the new service worker
+  takes over and the page reloads once (`controllerchange`, skipped on the very first install), the app looks for
+  a new version each time it comes back to the front (`reg.update()` on visibilitychange), and install fetches
+  the shell with `cache: 'reload'`. Checked in Edge on a copy of the app: a new version on the server made the open
+  page reload into it by itself. Cache `ygomath-shell-v5`.
+- Hero numbers shrink to fit their box (container units) and are never split mid-number; "(a loss)" stays together.
+- Owner asked where hit rates are set: Plan, Rip and sell singles, Hits per case. Beyond the Brave still needs
+  Starlight Rare (Extended Art) and Ultra Rare (Extended Art) rates (no public source; owner to enter).
+- Version 1.1.1: `dist/YGOMath-1.1.1.zip` built and tested unpacked (230 tests with the bundled Python, launcher on a
+  test port), Defender: no threats, SHA-256 31666cb8598eed995e21854f1a1149d3920d7652433e40a02e040f23341087ac. Not published yet (owner's call).
+
 ### 2026-12-03 (night): rip and sell singles, Windows download 1.1.0
 - New format **Rip and sell singles** (`rip_singles`): open the packs, value every card at its market price, sell
   the ones worth listing on Whatnot at a share of market (70 / 85 / 100% starting guess, not confirmed), the rest

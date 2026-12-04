@@ -3,6 +3,31 @@
  "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
  "runs": [
   {
+   "title": "Compare remembers ticks, page updates itself, download 1.1.1",
+   "date": "2026-12-04",
+   "summary": "Same session: owner's screenshots led to remembered Compare ticks, a self-updating page and unsplit hero numbers; zip 1.1.1 built.",
+   "stages": [
+    {
+     "name": "Fixes",
+     "kind": "solo",
+     "sessions": [
+      {
+       "id": "478f7494",
+       "role": "Builder",
+       "start": "2026-12-03T21:30",
+       "end": "2026-12-04T00:30",
+       "did": "compare ticks saved, service worker reload on update, hero fit; 1.1.1 zip",
+       "outcome": "done",
+       "files": 5
+      }
+     ]
+    }
+   ],
+   "lessons": [
+    "A stale-while-revalidate service worker runs old page code on the first start after an update: reload on controllerchange."
+   ]
+  },
+  {
    "title": "Rip and sell singles, Windows download 1.1.0",
    "date": "2026-12-03",
    "summary": "One session added the rip-and-sell-singles format with per-set hits per case, then a Windows zip with python.org's signed Python, tested unpacked.",
