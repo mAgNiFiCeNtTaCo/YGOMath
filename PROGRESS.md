@@ -36,7 +36,8 @@ the iPhone during a stream; History of real against predicted.
   .cmd files, READ ME FIRST. A zip, not a setup .exe, because unsigned .exe files get flagged (Shipping and
   Webcam lessons). The build refuses data, tests, notes, compiled files and any file naming this PC's user folder,
   then tests the unpacked copy with its own Python (all unit tests) and the real launcher on a test port.
-  Defender: no threats. Version 1.0.0 -> 1.1.0.
+  Defender: no threats. Version 1.0.0 -> 1.1.0. Published by the owner 2026-12-03 as release v1.1.0
+  (https://github.com/mAgNiFiCeNtTaCo/YGOMath/releases/tag/v1.1.0); the uploaded zip's SHA-256 matches the tested one.
 - Tests: 230 (`tests/test_singles.py` 10, `tests/test_portable.py` 3, case-rate server tests 2); e2e all checks pass
   (seeds a few card prices for the singles format). Slop check: 0 hits (AI_SlopAgent reports/2026-12-03-YGOMath-4.md).
 - Fixed on the way: patch scripts using `Path.write_text` turned two LF files into CRLF (restored); a bash heredoc
