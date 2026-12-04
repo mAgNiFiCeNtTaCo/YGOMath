@@ -12,7 +12,7 @@ the iPhone during a stream; History of real against predicted.
 - Look: dark duel-arena theme (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
   booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
   real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
-- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.1.1, published).
+- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.1.2 built; 1.1.1 published).
 - Tests: 230 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
   pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
@@ -21,7 +21,19 @@ the iPhone during a stream; History of real against predicted.
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
-### 2026-12-04: Compare remembers ticks, page updates itself, download 1.1.1
+### 2026-12-03 (late): Desktop icon shows Pot of Greed, download 1.1.2
+- The Desktop and Start menu shortcuts still showed the old gold Y although `data/ygomath.ico` held Pot of Greed:
+  Windows keeps the picture it remembers for an icon file name, and every frame of the .ico was PNG (small PNG
+  frames are drawn wrong by parts of Windows). `tools/install.py` now saves `data/ygomath-<fingerprint>.ico`
+  (new picture = new name) and removes older ones; `tools/make_icons.py` saves plain bitmaps; the brand .ico was
+  re-saved that way. Shortcuts remade, `ie4uinit -show` run; Windows' own drawing of the Desktop shortcut checked:
+  Pot of Greed.
+- YGOMath restarted at the owner's request (22:47): PC page and phone address answer.
+- Version 1.1.2 (install.py ships in the zip): `dist/YGOMath-1.1.2.zip` built and tested unpacked, Defender: no threats,
+  SHA-256 a8a67cff79f0d4fc59a3d09927f294c8eb83db1cbf2f6d008925dc3741a4655c. Not published.
+- The previous save dated its entry 2026-12-04 (the UTC date); corrected to 2026-12-03.
+
+### 2026-12-03 (night, 2): Compare remembers ticks, page updates itself, download 1.1.1
 - Compare tab keeps the formats you ticked and the batch (saved on the device, `compare.ticked` /
   `compare.batch`); a format that isn't ready keeps its tick for later. Checked in Edge: ticks survive a reload.
 - Owner's phone showed "Break-even: none found" for Rip and sell singles while the API gave 147.62%: the page was
@@ -35,7 +47,7 @@ the iPhone during a stream; History of real against predicted.
 - Owner asked where hit rates are set: Plan, Rip and sell singles, Hits per case. Beyond the Brave still needs
   Starlight Rare (Extended Art) and Ultra Rare (Extended Art) rates (no public source; owner to enter).
 - Version 1.1.1: `dist/YGOMath-1.1.1.zip` built and tested unpacked (230 tests with the bundled Python, launcher on a
-  test port), Defender: no threats, SHA-256 31666cb8598eed995e21854f1a1149d3920d7652433e40a02e040f23341087ac. Published by the owner 2026-12-04 as release v1.1.1 (Latest); the uploaded zip matches.
+  test port), Defender: no threats, SHA-256 31666cb8598eed995e21854f1a1149d3920d7652433e40a02e040f23341087ac. Published by the owner 2026-12-03 as release v1.1.1 (Latest); the uploaded zip matches.
 
 ### 2026-12-03 (night): rip and sell singles, Windows download 1.1.0
 - New format **Rip and sell singles** (`rip_singles`): open the packs, value every card at its market price, sell

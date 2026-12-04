@@ -3,8 +3,33 @@
  "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
  "runs": [
   {
+   "title": "Desktop icon shows Pot of Greed, download 1.1.2",
+   "date": "2026-12-03",
+   "summary": "Same session: the shortcut icon gets a new file name per picture and plain-bitmap frames; app restarted; zip 1.1.2.",
+   "stages": [
+    {
+     "name": "Fix",
+     "kind": "solo",
+     "sessions": [
+      {
+       "id": "478f7494",
+       "role": "Builder",
+       "start": "2026-12-03T22:20",
+       "end": "2026-12-03T22:55",
+       "did": "install.py fingerprinted icon name, make_icons bmp frames, restart, 1.1.2 zip",
+       "outcome": "done",
+       "files": 2
+      }
+     ]
+    }
+   ],
+   "lessons": [
+    "Windows caches a shortcut icon by file name: a new picture needs a new name."
+   ]
+  },
+  {
    "title": "Compare remembers ticks, page updates itself, download 1.1.1",
-   "date": "2026-12-04",
+   "date": "2026-12-03",
    "summary": "Same session: owner's screenshots led to remembered Compare ticks, a self-updating page and unsplit hero numbers; zip 1.1.1 built.",
    "stages": [
     {
@@ -15,7 +40,7 @@
        "id": "478f7494",
        "role": "Builder",
        "start": "2026-12-03T21:30",
-       "end": "2026-12-04T00:30",
+       "end": "2026-12-03T22:00",
        "did": "compare ticks saved, service worker reload on update, hero fit; 1.1.1 zip",
        "outcome": "done",
        "files": 5

@@ -8,7 +8,7 @@ The shortcut runs  pythonw launch.pyw  from this project folder: no black window
 background and the page opens in the browser. A second Start menu shortcut, "Stop YGOMath", turns it off.
 The icon (the owner's card-art icon from data\\brand, else a gold Y drawn here) is saved as
 data\\ygomath-<fingerprint>.ico: a new picture gets a new file name, because Windows keeps showing the picture
-it remembers for a file name it has seen before (Pot of Greed stayed the old Y on the Desktop, 2026-12-04).
+it remembers for a file name it has seen before (Pot of Greed stayed the old Y on the Desktop, 2026-12-03).
 
 Pattern: Yugioh_NewsBot's tools\\install.py and tools\\make_shortcut.py. Unlike the News Bot nothing runs on a
 schedule, so the code is not copied to a per-user install folder: the shortcut points at this folder.
