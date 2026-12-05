@@ -2951,6 +2951,57 @@ def pulls_value(rows, fees, settings=None):
     return {"rows": out, "totals": tot, "settings": s}
 
 
+def pull_sale(qty, price_cents, fees, settings=None, whatnot=True):
+    """One sale of pulled cards: qty copies at price_cents each. Sold on Whatnot, its fees come off (per card, as in
+    pulls_value, with the shipping label and supplies shared by cards_per_buyer); sold elsewhere (a bulk buyer, a
+    shop), nothing comes off. -> {"qty", "price_cents", "gross_cents", "fees_cents", "shipping_cents", "net_cents"}."""
+    f = _fees(fees)
+    s = pulls_settings(settings)
+    qty = _count(qty, "How many", "qty", minimum=1, maximum=1_000_000)
+    price = _cents(price_cents, "Price each", "price_cents")
+    fees_c = ship_c = 0
+    if whatnot and price > 0:
+        rc = lambda x: int(math.floor(x + 0.5))  # noqa: E731
+        fees_c = rc(qty * _avg_order_fees(price, f, s["cards_per_buyer"]))
+        ship_c = rc(qty * (f.seller_shipping_cents + f.supplies_cents) / s["cards_per_buyer"])
+    return {"qty": qty, "price_cents": price, "gross_cents": qty * price, "fees_cents": fees_c,
+            "shipping_cents": ship_c, "net_cents": qty * price - fees_c - ship_c}
+
+
+def packs_cost(total_cost_cents, packs_total, packs_opened):
+    """What packs_opened packs of a batch cost: the batch's whole cost shared evenly over its packs (whole cents)."""
+    total = _cents(total_cost_cents, "What the batch cost", "total_cost_cents")
+    packs = _count(packs_total, "Packs in the batch", "packs_total", minimum=1)
+    opened = _count(packs_opened, "Packs opened", "packs", minimum=1, maximum=packs)
+    return (2 * total * opened + packs) // (2 * packs)
+
+
+def pulls_compare(paid_cents, sold_net_cents, held_totals):
+    """What you paid against what came in: money from cards already sold (after fees) plus what the cards you still
+    hold would bring (pulls_value totals: low / typical / high). -> results low / typical / high (negative = a loss),
+    the share of the cost already back, and what the cards still held must bring to break even."""
+    paid = _cents(paid_cents, "What you paid", "paid_cents")
+    sold = int(sold_net_cents or 0)
+    held = held_totals or {}
+    h_low, h_typ, h_high = (int(held.get(k) or 0) for k in ("net_low_cents", "net_cents", "net_high_cents"))
+    still = max(0, paid - sold)
+    out = {"paid_cents": paid, "sold_cents": sold, "held_low_cents": h_low, "held_cents": h_typ,
+           "held_high_cents": h_high, "result_low_cents": sold + h_low - paid, "result_cents": sold + h_typ - paid,
+           "result_high_cents": sold + h_high - paid, "result_so_far_cents": sold - paid,
+           "back_bps": int(10000 * sold / paid + 0.5) if paid else None, "still_needed_cents": still}
+    if still == 0:
+        out["text"] = f"Paid back: your sales already brought {fmt_money(sold - paid)} more than the packs cost."
+    elif h_typ >= still:
+        out["text"] = (f"{fmt_money(still)} still to make back. The cards you still hold would bring about "
+                       f"{fmt_money(h_typ)}, so you'd end about {fmt_money(sold + h_typ - paid)} up if they sell "
+                       f"(range {fmt_money(sold + h_low - paid)} to {fmt_money(sold + h_high - paid)}).")
+    else:
+        out["text"] = (f"{fmt_money(still)} still to make back, and the cards you still hold would bring only about "
+                       f"{fmt_money(h_typ)}: about {fmt_money(sold + h_typ - paid)} in the end (range "
+                       f"{fmt_money(sold + h_low - paid)} to {fmt_money(sold + h_high - paid)}).")
+    return out
+
+
 # --------------------------------------------------------------------------- live + history
 
 def live_summary(events, fees, cost_per_pack_cents, prediction=None):

@@ -19,7 +19,8 @@ stream; History of real against predicted. The owner is not a programmer: explai
   `history.py` (TCGCSV monthly price archives -> box price per set, for Hold or sell; the maths is `calc.learn_hold`
   / `calc.hold_advice`; the format finder is `calc.find_formats`).
 - `web/`: the page (vanilla JS, no libraries); `mock.js` = canned answers for `?mock=1`. Tabs: Inventory, Plan,
-  Compare, Live, Pulls (cards already ripped: `calc.pulls_value`, table `pulls`, schema 2), History, Settings.
+  Compare, Live, Pulls (cards already ripped: `calc.pulls_value`, table `pulls`; sold cards `pull_sales`, schema 3;
+  compared with what you paid: `calc.pulls_compare`), History, Settings.
 - `launch.pyw` (no-window start/stop), `tools/install.py` (shortcuts), `tools/phone_setup.py` (+ `.ps1`: one-time admin
   `tailscale serve --https=5481`; `--check`), `tools/make_icons.py` (drawn icons into web/, needs Pillow, dev only; `--art <jpg>` makes the owner's icons from card art into `data/brand/`, which the server serves instead), `tools/logo_art.py` + `tools/paint_logo.py` (logo candidates into gitignored `specs/logo/`), `tools/build_pull_rates.py` (research JSON -> `ygomath/pull_rates.json`), `tools/build_portable.py` (the download:
   `dist/YGOMath-<version>.zip` with python.org's signed embeddable Python; checks nothing personal is inside, then tests
@@ -31,7 +32,7 @@ stream; History of real against predicted. The owner is not a programmer: explai
 ## Commands
 - Start / stop: Desktop "YGOMath" (or `pythonw launch.pyw`), Start menu "Stop YGOMath" (`pythonw launch.pyw --stop`),
   after code changes `pythonw launch.pyw --restart` (ask the owner first: it may be in use on a stream).
-- Tests: `python -m unittest discover -s tests` (273, no internet); `python tests\e2e_check.py` (real server on port
+- Tests: `python -m unittest discover -s tests` (277, no internet); `python tests\e2e_check.py` (real server on port
   5487, throwaway data folder, screenshots to `specs/shots/e2e-*.png`).
 - PC http://127.0.0.1:5480/, phone at https://<MagicDNS name>:5481/ through `tailscale serve` (listener on 127.0.0.1:5481). Test ports 5482-5489.
 

@@ -187,6 +187,11 @@ details.more > summary { cursor: pointer; font-weight: 600; min-height: 44px; di
 .pull-row .qty .n { min-width: 2ch; text-align: center; font-weight: 700; }
 .pull-row .val { font-weight: 700; min-width: 4.5em; text-align: right; }
 .pull-row .own { grid-column: 1 / -1; font-size: 14px; }
+.pull-row .own.sold summary { color: var(--gold); font-weight: 700; }
+.bulkrow label.inl { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 400; }
+.bulkrow input.num-s { width: 4em; text-align: right; }
+.bulkrow input.num-m { width: 6.5em; text-align: right; }
+.paid select { max-width: 100%; }
 .hold .tbl td { white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .hold .tbl th { width: 34%; }
 

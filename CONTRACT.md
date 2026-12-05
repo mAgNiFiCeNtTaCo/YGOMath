@@ -278,6 +278,22 @@ purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4
   `DELETE /api/pulls/<id>`, `POST /api/pulls/clear` {set_code?}, `PUT /api/pulls/settings` {...}. All answer the
   full `GET /api/pulls` view.
 
+## Added 2026-12-04 (later): sold cards and what you paid
+- Schema 3 adds table `pull_sales` (id, set_code, number, name, rarity, bulk, qty, price_cents, whatnot 0/1,
+  fees_cents, shipping_cents, net_cents, sold_at): money is a snapshot at the time of the sale.
+- `calc.pull_sale(qty, price_cents, fees, settings, whatnot=True)` -> {qty, price_cents, gross_cents, fees_cents,
+  shipping_cents, net_cents}: on Whatnot the same per-card fees as `pulls_value`; elsewhere nothing comes off.
+- `calc.packs_cost(total_cost_cents, packs_total, packs_opened)`: the batch's cost shared evenly over its packs.
+- `calc.pulls_compare(paid_cents, sold_net_cents, held_totals)` -> {paid, sold, held low/typical/high,
+  result_low/result/result_high_cents (sold + held - paid), result_so_far_cents, back_bps, still_needed_cents,
+  text}.
+- `POST /api/pulls/<id>/sold` {qty, price_cents, whatnot}; `DELETE /api/pulls/sales/<id>` (undo: the cards go back);
+  `POST /api/pulls/sales/clear` {set_code?}; `PUT /api/pulls/cost` {set_code, batch_id, packs?} or {set_code, cents}
+  or {set_code} alone to forget it (setting `pulls_cost`).
+- `GET /api/pulls` also returns `sold` {cards, gross_cents, fees_cents, net_cents}, `sales` (latest 200, newest
+  first), `sales_count`, and per set in `by_set`: `sold`, `cost` {paid_cents, words, batch_id, packs, packs_total |
+  cents | note}, `compare` (or null with no cost), `batches` (the set's batches, archived too).
+
 ## Added 2026-12-03 (late): format finder, price history, Hold or sell
 - `POST /api/find` {batch_id} -> calc.find_formats (the owner's other batches with packs left go in for mixed lots;
   market prices from the price basis, history=False).

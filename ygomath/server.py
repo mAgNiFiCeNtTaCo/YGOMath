@@ -813,6 +813,8 @@ def _brief(r):
 # Pulls: cards already ripped and what they'd bring as singles
 # ---------------------------------------------------------------------------------------------
 PULLS_SETTING = "pulls"
+PULLS_COST_SETTING = "pulls_cost"            # {set code: {"batch_id", "packs"} or {"cents"}}
+SALES_LISTED = 200
 BULK_NAME = "Bulk cards"
 
 
@@ -870,15 +872,64 @@ def pulls_view(app, con):
         out_rows.append({"id": p["id"], "set_code": p["set_code"], "number": p["number"], "name": p["name"],
                          "rarity": p["rarity"], "bulk": bool(p["bulk"]), "market_from": p["market_from"],
                          "updated": p["updated"], **v})
+    sales = db.list_pull_sales(con)
+    costs = db.get_setting(con, PULLS_COST_SETTING, {}) or {}
+    sold = {"cards": 0, "gross_cents": 0, "fees_cents": 0, "net_cents": 0}
+    for s in sales:
+        sold["cards"] += s["qty"]
+        sold["gross_cents"] += s["qty"] * s["price_cents"]
+        sold["fees_cents"] += s["fees_cents"] + s["shipping_cents"]
+        sold["net_cents"] += s["net_cents"]
     by_set = []
-    for code in sorted({p["set_code"] for p in stored}):
+    for code in sorted({p["set_code"] for p in stored} | {s["set_code"] for s in sales} | set(costs)):
         part = [r for p, r in zip(stored, calc_rows) if p["set_code"] == code]
         t = plain(app.calc.pulls_value(part, fees_obj, settings))["totals"]
         info = infos.get(code) or {}
+        mine = [s for s in sales if s["set_code"] == code]
+        sold_net = sum(s["net_cents"] for s in mine)
+        cost = _pull_cost(app, con, code, costs.get(code))
         by_set.append({"set_code": code, "name": _set_name(con, code), "totals": t,
+                       "sold": {"cards": sum(s["qty"] for s in mine), "net_cents": sold_net},
+                       "cost": cost,
+                       "compare": (plain(app.calc.pulls_compare(cost["paid_cents"], sold_net, t))
+                                   if cost.get("paid_cents") is not None else None),
+                       "batches": _set_batches(app, con, code),
                        "prices": {"source": SOURCE_NAMES.get(info.get("source"), info.get("source")),
                                   "taken_at": info.get("taken_at"), "old": bool(info.get("old"))}})
-    return {"rows": out_rows, "totals": value["totals"], "by_set": by_set, "settings": value["settings"]}
+    return {"rows": out_rows, "totals": value["totals"], "by_set": by_set, "settings": value["settings"],
+            "sold": sold, "sales": [{k: s[k] for k in ("id", "set_code", "number", "name", "rarity", "qty",
+                                                         "price_cents", "fees_cents", "shipping_cents", "net_cents",
+                                                         "sold_at")} | {"bulk": bool(s["bulk"]),
+                                                                        "whatnot": bool(s["whatnot"])}
+                                    for s in sales[:SALES_LISTED]],
+            "sales_count": len(sales)}
+
+
+def _set_batches(app, con, code):
+    out = []
+    for b in db.list_batches(con, include_archived=True):
+        if (b["set_code"] or "").upper() == code:
+            v = batch_view(app, con, b)
+            out.append({"id": b["id"], "name": b["name"], "packs": v.get("packs"),
+                        "total_cost_cents": v.get("total_cost_cents"), "archived": bool(b["archived"])})
+    return out
+
+
+def _pull_cost(app, con, code, cfg):
+    """What the pulls of a set cost: packs opened from one of your batches, or an amount you typed."""
+    if not isinstance(cfg, dict):
+        return {"paid_cents": None}
+    if isinstance(cfg.get("cents"), int):
+        return {"paid_cents": cfg["cents"], "words": "the amount you typed", "cents": cfg["cents"]}
+    b = db.get_batch(con, cfg.get("batch_id")) if isinstance(cfg.get("batch_id"), int) else None
+    if b is None:
+        return {"paid_cents": None, "note": "The batch you picked for this set no longer exists: pick another."}
+    v = batch_view(app, con, b)
+    packs = v.get("packs") or 0
+    opened = cfg.get("packs") if isinstance(cfg.get("packs"), int) and 1 <= cfg["packs"] <= packs else packs
+    paid = app.calc.packs_cost(v["total_cost_cents"], packs, opened)
+    return {"paid_cents": paid, "batch_id": b["id"], "packs": opened, "packs_total": packs,
+            "words": "%s of %s packs of %s" % ("{:,}".format(opened), "{:,}".format(packs), b["name"])}
 
 
 def _set_name(con, code):
@@ -975,6 +1026,67 @@ def pull_clear(app, con, data):
     code = price_code(data.get("set_code"), allow_empty=True) if data.get("set_code") else None
     with db.tx(con):
         db.clear_pulls(con, code)
+    return pulls_view(app, con)
+
+
+def pull_sold(app, con, data, pull_id):
+    only_keys(data, {"qty", "price_cents", "whatnot"})
+    pull = db.get_pull(con, pull_id)
+    if pull is None:
+        raise NotFound("That card is no longer in your pulls.")
+    qty = _whole(data, "qty", "How many sold", minimum=1, default=1)
+    if qty > pull["qty"]:
+        raise BadInput("You hold only %d of %s." % (pull["qty"], pull["name"]))
+    price = data.get("price_cents")
+    if isinstance(price, bool) or not isinstance(price, int) or not 0 <= price <= 100_000_000:
+        raise BadInput("Type what each card sold for, like 12.50.")
+    whatnot = data.get("whatnot", True)
+    if not isinstance(whatnot, bool):
+        raise BadInput("Say whether it sold on Whatnot.")
+    fees_obj = fees_for_calc(app, load_fees(app, con))
+    sale = plain(app.calc.pull_sale(qty, price, fees_obj, pulls_settings(app, con), whatnot=whatnot))
+    with db.tx(con):
+        db.add_pull_sale(con, pull, sale, whatnot)
+    return pulls_view(app, con)
+
+
+def pull_sale_undo(app, con, sale_id):
+    sale = db.get_pull_sale(con, sale_id)
+    if sale is None:
+        raise NotFound("That sale is no longer in the list.")
+    with db.tx(con):
+        db.undo_pull_sale(con, sale)
+    return pulls_view(app, con)
+
+
+def pull_sales_clear(app, con, data):
+    only_keys(data, {"set_code"})
+    code = price_code(data.get("set_code")) if data.get("set_code") else None
+    with db.tx(con):
+        db.clear_pull_sales(con, code)
+    return pulls_view(app, con)
+
+
+def pull_cost_put(app, con, data):
+    """{set_code, batch_id, packs} or {set_code, cents}; neither = forget what this set cost."""
+    only_keys(data, {"set_code", "batch_id", "packs", "cents"})
+    code = price_code(data.get("set_code"))
+    costs = dict(db.get_setting(con, PULLS_COST_SETTING, {}) or {})
+    if data.get("cents") is not None:
+        costs[code] = {"cents": _whole(data, "cents", "What you paid", minimum=0, maximum=100_000_000)}
+    elif data.get("batch_id") is not None:
+        b = db.get_batch(con, as_id(data.get("batch_id"), "a batch"))
+        if b is None:
+            raise BadInput("That batch no longer exists. Pick another one.")
+        packs = None
+        if data.get("packs") is not None:
+            total = batch_view(app, con, b).get("packs") or 0
+            packs = _whole(data, "packs", "Packs opened", minimum=1, maximum=max(1, total))
+        costs[code] = {"batch_id": b["id"], "packs": packs}
+    else:
+        costs.pop(code, None)
+    with db.tx(con):
+        db.set_setting(con, PULLS_COST_SETTING, costs)
     return pulls_view(app, con)
 
 
@@ -1531,6 +1643,10 @@ ROUTES = [
     ("POST", r"/api/pulls", "api_pull_add", False),
     ("POST", r"/api/pulls/clear", "api_pulls_clear", False),
     ("PUT", r"/api/pulls/settings", "api_pulls_settings", False),
+    ("PUT", r"/api/pulls/cost", "api_pulls_cost", False),
+    ("POST", r"/api/pulls/" + ID + r"/sold", "api_pull_sold", False),
+    ("DELETE", r"/api/pulls/sales/" + ID, "api_pull_sale_undo", False),
+    ("POST", r"/api/pulls/sales/clear", "api_pull_sales_clear", False),
     ("PUT", r"/api/pulls/" + ID, "api_pull_change", False),
     ("DELETE", r"/api/pulls/" + ID, "api_pull_delete", False),
     ("POST", r"/api/history/learn", "api_history_learn", False),
@@ -1839,6 +1955,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_pulls_settings(self, con, data):
         return pull_settings_put(self.app, con, data)
+
+    def api_pull_sold(self, con, data, pull_id):
+        return pull_sold(self.app, con, data, int(pull_id))
+
+    def api_pull_sale_undo(self, con, data, sale_id):
+        return pull_sale_undo(self.app, con, int(sale_id))
+
+    def api_pull_sales_clear(self, con, data):
+        return pull_sales_clear(self.app, con, data)
+
+    def api_pulls_cost(self, con, data):
+        return pull_cost_put(self.app, con, data)
 
     def api_history_learn(self, con, data):
         return history_learn(self.app)

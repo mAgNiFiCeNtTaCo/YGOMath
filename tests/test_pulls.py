@@ -59,6 +59,34 @@ class PullsValue(unittest.TestCase):
             calc.pulls_settings({"cards_per_buyer": 0})
 
 
+class SoldAndPaid(unittest.TestCase):
+    def test_sale_on_whatnot_and_elsewhere(self):
+        s = calc.pull_sale(2, 3500, FEES)
+        fee = calc.order_fees(3500, FEES, True)["total_fees_cents"]
+        self.assertEqual(s["fees_cents"], 2 * fee)
+        self.assertEqual(s["net_cents"], 7000 - 2 * fee)
+        off = calc.pull_sale(500, 2, FEES, whatnot=False)
+        self.assertEqual((off["fees_cents"], off["net_cents"]), (0, 1000))
+        self.assertEqual(calc.pull_sale(1, 0, FEES)["net_cents"], 0)            # given away: nothing comes off
+
+    def test_packs_cost(self):
+        self.assertEqual(calc.packs_cost(10870, 48, 48), 10870)
+        self.assertEqual(calc.packs_cost(10870, 48, 24), 5435)
+        with self.assertRaises(calc.ValidationError):
+            calc.packs_cost(10870, 48, 49)
+
+    def test_compare(self):
+        held = {"net_low_cents": 3000, "net_cents": 5000, "net_high_cents": 7000}
+        c = calc.pulls_compare(10000, 6000, held)
+        self.assertEqual((c["result_low_cents"], c["result_cents"], c["result_high_cents"]), (-1000, 1000, 3000))
+        self.assertEqual(c["result_so_far_cents"], -4000)
+        self.assertEqual(c["still_needed_cents"], 4000)
+        self.assertEqual(c["back_bps"], 6000)
+        self.assertIn("$40.00 still to make back", c["text"])
+        self.assertIn("Paid back", calc.pulls_compare(5000, 6000, held)["text"])
+        self.assertIn("only about", calc.pulls_compare(20000, 1000, held)["text"])
+
+
 class PullsTable(unittest.TestCase):
     def test_upgrade_keeps_old_data(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,7 +97,7 @@ class PullsTable(unittest.TestCase):
             con.execute("INSERT INTO settings VALUES ('x', '1')")
             con.commit()
             con.close()
-            self.assertEqual(db.init(tmp), 2)
+            self.assertEqual(db.init(tmp), db.SCHEMA_VERSION)
             con = db.connect(tmp)
             try:
                 self.assertEqual(db.get_setting(con, "x"), 1)
@@ -94,6 +122,7 @@ class PullsServer(test_server.ServerCase):
         try:
             with db.tx(con):
                 db.clear_pulls(con)
+                db.clear_pull_sales(con)
                 for number, name, rarity, cents in (("BETB-EN001", "Brave Dragon", "Secret Rare", 4000),
                                                     ("BETB-EN002", "Brave Knight", "Ultra Rare", 800),
                                                     ("BETB-EN050", "Common Guy", "Common", 10)):
@@ -144,6 +173,37 @@ class PullsServer(test_server.ServerCase):
         v = self.ok("POST", "/api/pulls/clear", {})
         self.assertEqual(v["totals"]["cards"], 0)
         self.ok("PUT", "/api/pulls/settings", {"sell_typical_bps": 8500})
+
+    def test_sell_undo_and_compare(self):
+        b = self.ok("POST", "/api/batches", dict(test_server.BATCH))                 # BETB, 48 packs, $108.70
+        v = self.ok("POST", "/api/pulls", {"set_code": "BETB", "number": "BETB-EN001", "name": "Brave Dragon",
+                                           "rarity": "Secret Rare", "qty": 3})
+        rid = v["rows"][0]["id"]
+        self.refused("POST", "/api/pulls/%d/sold" % rid, {"qty": 4, "price_cents": 3500})   # holds only 3
+        v = self.ok("POST", "/api/pulls/%d/sold" % rid, {"qty": 2, "price_cents": 3500})
+        self.assertEqual(v["rows"][0]["qty"], 1)
+        self.assertEqual(v["sold"]["cards"], 2)
+        sale = v["sales"][0]
+        self.assertEqual(sale["net_cents"], calc.pull_sale(2, 3500, FEES)["net_cents"])
+        v = self.ok("PUT", "/api/pulls/cost", {"set_code": "BETB", "batch_id": b["id"], "packs": 24})
+        x = v["by_set"][0]
+        self.assertEqual(x["cost"]["paid_cents"], 5435)                                 # half the batch
+        self.assertEqual(x["compare"]["sold_cents"], sale["net_cents"])
+        self.assertEqual(x["compare"]["held_cents"], x["totals"]["net_cents"])
+        self.assertEqual([y["id"] for y in x["batches"]], [b["id"]])
+        v = self.ok("PUT", "/api/pulls/cost", {"set_code": "BETB", "cents": 2000})
+        self.assertEqual(v["by_set"][0]["cost"]["paid_cents"], 2000)
+        v = self.ok("PUT", "/api/pulls/cost", {"set_code": "BETB"})                     # forget it
+        self.assertIsNone(v["by_set"][0]["compare"])
+        v = self.ok("DELETE", "/api/pulls/sales/%d" % sale["id"])                       # undo: back to 3 held
+        self.assertEqual(v["rows"][0]["qty"], 3)
+        self.assertEqual(v["sold"]["cards"], 0)
+        v = self.ok("POST", "/api/pulls/%d/sold" % rid, {"qty": 3, "price_cents": 100, "whatnot": False})
+        self.assertEqual(v["rows"], [])                                                 # all sold: off the held list
+        self.assertEqual(v["sold"]["net_cents"], 300)
+        v = self.ok("POST", "/api/pulls/sales/clear", {})
+        self.assertEqual(v["sales"], [])
+        self.ok("DELETE", "/api/batches/%d" % b["id"])
 
 
 if __name__ == "__main__":

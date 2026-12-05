@@ -101,7 +101,16 @@ A running total of the singles you pulled, kept on the PC and the phone alike.
   Whatnot's fees on that sale, with a range from 70% to 100% of market. A card that would sell under $1 goes to
   bulk. Change these under **How the total is worked out**; they're the same starting guesses as Rip and sell
   singles. It's an estimate, not a promise: it assumes every card sells.
-- **Clear all pulls** empties the list when you've sold them (it asks first).
+- When a card sells, open **Sold** under it: how many, the price each, and whether it sold on Whatnot (its fees
+  and shipping come off) or somewhere else (a bulk buyer or a shop: nothing comes off). It moves from the cards
+  you hold to the **Sold** list, with what you took home. **Undo** puts it back. The top total counts only the
+  cards you still hold; what sold is shown under it.
+- **Compared with what you paid** (one box per set): pick the batch you ripped and how many of its packs you
+  opened (empty = all of them; the batch's cost with tax and shipping is shared evenly over its packs), or type
+  an amount. It shows what you paid, what sales brought back so far, what the cards you still hold would bring,
+  and where you'd end up if the rest sells, with its range.
+- **Clear all pulls** empties the list of cards you hold; **Clear the sold list** empties the sales (both ask
+  first).
 
 ## Find a format and Hold or sell (Compare tab)
 - **Find a format** tries about 20 ways to sell the batch and lists the best by profit per pack: single packs at

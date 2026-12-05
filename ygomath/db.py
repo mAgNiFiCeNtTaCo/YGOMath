@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 
 from . import paths
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 KINDS = ("box", "case", "pack", "tin", "other")
 
 MIGRATIONS = {
@@ -107,6 +107,25 @@ MIGRATIONS = {
         updated TEXT NOT NULL
     );
     CREATE UNIQUE INDEX pulls_card ON pulls (set_code, number, rarity, name, bulk);
+    """,
+    # 2026-12-04: pulled cards you sold (the money is a snapshot at the time of the sale)
+    3: """
+    CREATE TABLE pull_sales (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        set_code TEXT NOT NULL,
+        number TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL,
+        rarity TEXT NOT NULL DEFAULT '',
+        bulk INTEGER NOT NULL DEFAULT 0,
+        qty INTEGER NOT NULL,
+        price_cents INTEGER NOT NULL,
+        whatnot INTEGER NOT NULL,
+        fees_cents INTEGER NOT NULL,
+        shipping_cents INTEGER NOT NULL,
+        net_cents INTEGER NOT NULL,
+        sold_at TEXT NOT NULL
+    );
+    CREATE INDEX pull_sales_set ON pull_sales (set_code, sold_at);
     """,
 }
 
@@ -241,6 +260,44 @@ def update_pull(con, pull_id, qty=None, own_price_cents=None, clear_own_price=Fa
     if own_price_cents is not None or clear_own_price:
         con.execute("UPDATE pulls SET own_price_cents = ?, updated = ? WHERE id = ?",
                     (None if clear_own_price else own_price_cents, now_iso(), pull_id))
+
+
+def add_pull_sale(con, pull, sale, whatnot):
+    """Call inside tx(con). Moves sale["qty"] copies of a pulled card to the sold list."""
+    con.execute("INSERT INTO pull_sales (set_code, number, name, rarity, bulk, qty, price_cents, whatnot, fees_cents, "
+                "shipping_cents, net_cents, sold_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (pull["set_code"], pull["number"], pull["name"], pull["rarity"], int(bool(pull["bulk"])), sale["qty"],
+                 sale["price_cents"], int(bool(whatnot)), sale["fees_cents"], sale["shipping_cents"], sale["net_cents"],
+                 now_iso()))
+    left = pull["qty"] - sale["qty"]
+    if left > 0:
+        con.execute("UPDATE pulls SET qty = ?, updated = ? WHERE id = ?", (left, now_iso(), pull["id"]))
+    else:
+        con.execute("DELETE FROM pulls WHERE id = ?", (pull["id"],))
+
+
+def list_pull_sales(con, limit=None):
+    q = "SELECT * FROM pull_sales ORDER BY sold_at DESC, id DESC" + (" LIMIT %d" % int(limit) if limit else "")
+    return [dict(r) for r in con.execute(q)]
+
+
+def get_pull_sale(con, sale_id):
+    r = con.execute("SELECT * FROM pull_sales WHERE id = ?", (sale_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def undo_pull_sale(con, sale):
+    """Call inside tx(con). The sold copies go back to the cards you hold."""
+    con.execute("DELETE FROM pull_sales WHERE id = ?", (sale["id"],))
+    add_pull(con, sale["set_code"], sale["number"], sale["name"], sale["rarity"], sale["qty"], bulk=bool(sale["bulk"]))
+
+
+def clear_pull_sales(con, set_code=None):
+    """Call inside tx(con)."""
+    if set_code:
+        con.execute("DELETE FROM pull_sales WHERE set_code = ?", (set_code,))
+    else:
+        con.execute("DELETE FROM pull_sales")
 
 
 def clear_pulls(con, set_code=None):

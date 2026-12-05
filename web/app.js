@@ -1442,7 +1442,7 @@
       clear(totalBox);
       var s = v.settings || {};
       var hero = el('div', { class: 'card pulls-total' },
-        el('span', { class: 'label', text: 'You\'d take home about' }),
+        el('span', { class: 'label', text: 'The cards you still hold would bring about' }),
         el('div', { class: 'big', text: money(t.net_cents || 0) }),
         el('p', { class: 'muted', text: 'Range ' + money(t.net_low_cents || 0) + ' to ' + money(t.net_high_cents || 0) + ' (cards selling at ' + pct(s.sell_low_bps) + ' to ' + pct(s.sell_high_bps) + ' of market; typical ' + pct(s.sell_typical_bps) + '). An estimate, not a promise.' }),
         el('table', { class: 'tbl' }, el('tbody', {},
@@ -1452,15 +1452,12 @@
           tr('Whatnot fees', '-' + money(t.fees_cents || 0)),
           t.shipping_cents ? tr('Your shipping and supplies', '-' + money(t.shipping_cents)) : null,
           t.bulk_cards ? tr('Bulk', money(t.bulk_value_cents || 0) + (s.bulk_cents ? '' : ' (bulk is set to $0 a card)')) : null,
-          tr('Take home', money(t.net_cents || 0), 'head'))),
+          tr('Take home', money(t.net_cents || 0), 'head'),
+          (v.sold && v.sold.cards) ? tr('Already sold', money(v.sold.net_cents)) : null)),
+        (v.sold && v.sold.cards) ? el('p', { class: 'help', text: 'Already sold: ' + num(v.sold.cards) + ' card' + (v.sold.cards === 1 ? '' : 's') + ' for ' + money(v.sold.gross_cents) + ', ' + money(v.sold.fees_cents) + ' of it Whatnot fees and shipping, ' + money(v.sold.net_cents) + ' taken home. Not counted in the total above.' }) : null,
         t.unpriced_cards ? el('p', { class: 'err', text: num(t.unpriced_cards) + ' card' + (t.unpriced_cards === 1 ? ' has' : 's have') + ' no price and count as $0: give them your own price below.' }) : null);
       totalBox.appendChild(hero);
-      if ((v.by_set || []).length > 1) {
-        var sb = el('tbody');
-        v.by_set.forEach(function (x) { sb.appendChild(tr(x.set_code + ' – ' + x.name, money(x.totals.net_cents) + ' (' + num(x.totals.cards) + ' cards)')); });
-        hero.appendChild(el('h4', { text: 'By set' }));
-        hero.appendChild(el('table', { class: 'tbl' }, sb));
-      }
+      (v.by_set || []).forEach(function (x) { totalBox.appendChild(paidCard(x)); });
       clear(listBox);
       var lc = el('div', { class: 'card' }, el('h3', { text: 'Your pulls' }));
       if (!rows.length) lc.appendChild(el('p', { class: 'muted', text: 'Nothing yet. Tap a card above each time you pull one.' }));
@@ -1483,6 +1480,7 @@
             el('span', { class: 'n', text: num(r.qty) }),
             el('button', { class: 'btn small', type: 'button', text: '+', 'aria-label': 'One more ' + r.name, onclick: function () { change(r.id, { qty: r.qty + 1 }); } })),
           el('div', { class: 'val', text: isNum(r.net_cents) ? money(r.net_cents) : '—' }));
+        line.appendChild(soldForm(r));
         if (!r.bulk) {
           line.appendChild(el('details', { class: 'own' }, el('summary', { text: isNum(r.own_price_cents) ? 'Your price: ' + money(r.own_price_cents) : 'Set your own price' }),
             el('div', { class: 'bulkrow' }, own,
@@ -1502,7 +1500,100 @@
         } }));
       }
       listBox.appendChild(lc);
+      listBox.appendChild(salesCard(v));
       listBox.appendChild(settingsCard(s));
+    }
+    function soldForm(r) {
+      var q = el('input', { type: 'text', inputmode: 'numeric', value: '1', 'aria-label': 'How many sold', class: 'num-s' });
+      var pr = el('input', { type: 'text', inputmode: 'decimal', value: isNum(r.price_cents) && r.kind !== 'bulk' ? TYPES.cents.show(r.price_cents) : '', placeholder: '0.00', 'aria-label': 'Price each', class: 'num-m' });
+      var wn = el('input', { type: 'checkbox', checked: !r.bulk });
+      var e = el('p', { class: 'err', role: 'alert' });
+      return el('details', { class: 'own sold' }, el('summary', { text: 'Sold' }),
+        el('div', { class: 'bulkrow' },
+          el('label', { class: 'inl' }, el('span', { text: 'How many' }), q),
+          el('label', { class: 'inl' }, el('span', { text: 'Price each $' }), pr),
+          el('label', { class: 'check' }, wn, el('span', { text: 'On Whatnot (fees come off)' })),
+          el('button', { class: 'btn small primary', type: 'button', text: 'Mark sold', onclick: function () {
+            var n = parseWhole(q.value), p = parseMoney(pr.value || '0');
+            if (n.msg || !(n.value >= 1) || n.value > r.qty) { e.textContent = 'How many: 1 to ' + r.qty + '.'; return; }
+            if (p.msg) { e.textContent = 'Type the price each sold for, like 12.50.'; return; }
+            api('POST', '/api/pulls/' + r.id + '/sold', { qty: n.value, price_cents: p.value, whatnot: wn.checked }).then(function (v2) {
+              pullsState.view = v2; draw(); toast('Sold: ' + n.value + ' ' + r.name + '.');
+            }, function (err2) { e.textContent = errText(err2); });
+          } })), e);
+    }
+    function salesCard(v) {
+      var sales = v.sales || [], c = el('div', { class: 'card' }, el('h3', { text: 'Sold' }));
+      if (!sales.length) { c.appendChild(el('p', { class: 'muted', text: 'Nothing sold yet. Press Sold under a card when it sells.' })); return c; }
+      sales.forEach(function (s) {
+        c.appendChild(el('div', { class: 'pull-row' },
+          el('div', { class: 'who' },
+            el('span', { class: 'nm', text: s.name }),
+            el('span', { class: 'meta', text: [s.set_code, s.rarity, String(s.sold_at || '').slice(0, 10)].filter(Boolean).join(' · ') }),
+            el('span', { class: 'meta', text: num(s.qty) + ' x ' + money(s.price_cents) + (s.whatnot ? ', ' + money(s.fees_cents + s.shipping_cents) + ' fees' : ', not on Whatnot') })),
+          el('button', { class: 'btn small', type: 'button', text: 'Undo', 'aria-label': 'Undo this sale of ' + s.name, onclick: function () {
+            if (!window.confirm('Undo this sale? The ' + (s.qty === 1 ? 'card goes' : s.qty + ' cards go') + ' back to the cards you hold.')) return;
+            api('DELETE', '/api/pulls/sales/' + s.id).then(function (v2) { pullsState.view = v2; draw(); }, function (e) { toast(errText(e), true); });
+          } }),
+          el('div', { class: 'val', text: money(s.net_cents) })));
+      });
+      if (v.sales_count > sales.length) c.appendChild(el('p', { class: 'help', text: 'The latest ' + sales.length + ' of ' + num(v.sales_count) + ' sales; the totals count them all.' }));
+      c.appendChild(el('button', { class: 'btn', type: 'button', text: 'Clear the sold list', onclick: function () {
+        if (!window.confirm('Remove every sale from the list? Your sold totals start again from $0. This can\'t be undone.')) return;
+        api('POST', '/api/pulls/sales/clear', {}).then(function (v2) { pullsState.view = v2; draw(); }, function (e) { toast(errText(e), true); });
+      } }));
+      return c;
+    }
+    function paidCard(x) {
+      var c = el('div', { class: 'card paid' }, el('h3', { text: x.set_code + ' – ' + x.name + ': compared with what you paid' }));
+      var cmp = x.compare, cost = x.cost || {};
+      if (cmp) {
+        var tag = cmp.result_cents >= 0 ? 'best' : 'warn';
+        c.appendChild(el('p', {}, el('span', { class: 'tag ' + tag, text: (cmp.result_cents >= 0 ? 'About ' + money(cmp.result_cents) + ' up' : 'About ' + money(-cmp.result_cents) + ' down') + ' if the rest sells' })));
+        c.appendChild(el('p', { text: cmp.text }));
+        c.appendChild(el('table', { class: 'tbl' }, el('tbody', {},
+          tr('You paid', money(cmp.paid_cents)),
+          tr('Sold, taken home', money(cmp.sold_cents)),
+          tr('So far', money(cmp.result_so_far_cents)),
+          tr('Still holding, worth', money(cmp.held_cents)),
+          tr('If the rest sells', money(cmp.result_cents), 'head'))));
+        c.appendChild(el('p', { class: 'help', text: 'You paid for ' + (cost.words || 'these cards') + '. Sales so far brought back ' + (isNum(cmp.back_bps) ? Math.round(cmp.back_bps / 100) + '% of that' : 'nothing yet') + '. The cards you still hold: ' + money(cmp.held_low_cents) + ' to ' + money(cmp.held_high_cents) + ', so the end result is ' + money(cmp.result_low_cents) + ' to ' + money(cmp.result_high_cents) + '. An estimate, not a promise.' }));
+      } else {
+        c.appendChild(el('p', { class: 'muted', text: cost.note || 'Tell YGOMath what these cards cost: the batch you ripped them from, or an amount.' }));
+      }
+      var bs = x.batches || [];
+      var sel = el('select', { 'aria-label': 'Batch these cards came from' });
+      sel.appendChild(el('option', { value: '', text: 'Pick the batch you ripped' }));
+      bs.forEach(function (b) { sel.appendChild(el('option', { value: String(b.id), text: b.name + ' (' + num(b.packs) + ' packs, ' + money(b.total_cost_cents) + ')' + (b.archived ? ', archived' : ''), selected: cost.batch_id === b.id })); });
+      sel.appendChild(el('option', { value: 'typed', text: 'Type an amount instead', selected: isNum(cost.cents) }));
+      var packs = el('input', { type: 'text', inputmode: 'numeric', placeholder: 'all', value: cost.batch_id && cost.packs !== cost.packs_total ? String(cost.packs) : '', 'aria-label': 'Packs opened', class: 'num-m' });
+      var amt = el('input', { type: 'text', inputmode: 'decimal', placeholder: '0.00', value: isNum(cost.cents) ? TYPES.cents.show(cost.cents) : '', 'aria-label': 'What you paid', class: 'num-m' });
+      var packsRow = el('label', { class: 'inl' }, el('span', { text: 'Packs opened' }), packs);
+      var amtRow = el('label', { class: 'inl' }, el('span', { text: 'You paid $' }), amt);
+      function showRows() { packsRow.hidden = !(sel.value && sel.value !== 'typed'); amtRow.hidden = sel.value !== 'typed'; }
+      sel.onchange = showRows;
+      showRows();
+      var e = el('p', { class: 'err', role: 'alert' });
+      var save = el('button', { class: 'btn small', type: 'button', text: 'Save', onclick: function () {
+        var body = { set_code: x.set_code };
+        if (sel.value === 'typed') {
+          var m = parseMoney(amt.value);
+          if (m.msg) { e.textContent = 'Type what you paid, like 120.00.'; return; }
+          body.cents = m.value;
+        } else if (sel.value) {
+          body.batch_id = +sel.value;
+          if (packs.value.trim()) {
+            var n = parseWhole(packs.value);
+            if (n.msg || !(n.value >= 1)) { e.textContent = 'Packs opened: a whole number, or empty for all of them.'; return; }
+            body.packs = n.value;
+          }
+        }
+        api('PUT', '/api/pulls/cost', body).then(function (v2) { pullsState.view = v2; draw(); toast('Saved.'); }, function (err2) { e.textContent = errText(err2); });
+      } });
+      c.appendChild(el('details', { class: 'more', open: !cmp }, el('summary', { text: cmp ? 'Change what you paid' : 'What you paid' }),
+        el('div', { class: 'bulkrow' }, sel, packsRow, amtRow, save), e,
+        el('p', { class: 'help', text: 'Packs opened shares the batch\'s cost (with tax and shipping) evenly over its packs. Leave it empty if you opened the whole batch.' })));
+      return c;
     }
     function settingsCard(s) {
       var specs = [
