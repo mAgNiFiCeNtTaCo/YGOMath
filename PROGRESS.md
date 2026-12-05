@@ -57,8 +57,8 @@ the iPhone during a stream; History of real against predicted.
   schema 3 with the 3 batches kept.
 - Version 1.2.0: `dist/YGOMath-1.2.0.zip` built and tested unpacked (277 tests with the bundled Python, launcher on a
   test port), Defender: no threats, SHA-256 324c52fdfd514f69e94bc74b4f06e55a220880036da70707fd5411e97674d2e1. Not
-  published (the owner's call). The zip has no py7zr, so its Hold card says it can't read price history. Open: owner to enter hits per case (GLVI Ultra Rares per box, BETB
-  Starlight / Ultra Rare Extended Art).
+  published (the owner's call). The zip has no py7zr, so its Hold card says it can't read price history. Hits per case checked 2026-12-04: GLVI Ultra Rare 4 per box (owner's entry), BETB Ultra Rare 4 per box
+  and Starlight + Extended Art 6-8 per case (owner's entry); nothing left to enter.
 
 ### 2026-12-03 (late): Desktop icon shows Pot of Greed, download 1.1.2
 - The Desktop and Start menu shortcuts still showed the old gold Y although `data/ygomath.ico` held Pot of Greed:
