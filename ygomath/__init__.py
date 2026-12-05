@@ -1,3 +1,3 @@
 """YGOMath: a Whatnot rip-profit calculator for Yu-Gi-Oh! sealed product (Python standard library only)."""
 
-__version__ = "1.1.2"
+__version__ = "1.2.0"

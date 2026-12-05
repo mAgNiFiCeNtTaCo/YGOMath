@@ -3,6 +3,33 @@
  "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
  "runs": [
   {
+   "title": "Pulls tab (ripped, sold, against cost), format finder, Hold or sell, download 1.2.0",
+   "date": "2026-12-04",
+   "summary": "One session added break how-tos, Sell sealed, Bundles / mixed lots, a format finder, Hold or sell from TCGCSV price history, and the Pulls tab with sold tracking and cost comparison; 277 tests; 1.2.0 zip built.",
+   "stages": [
+    {
+     "name": "Build",
+     "kind": "solo",
+     "sessions": [
+      {
+       "id": "478f7494",
+       "role": "Builder",
+       "start": "2026-12-03T23:00",
+       "end": "2026-12-04T18:40",
+       "did": "Sell sealed, finder, Hold or sell (age and trend tested, dropped), Pulls tab, sold + paid comparison, 1.2.0 zip",
+       "outcome": "done",
+       "files": 21
+      }
+     ]
+    }
+   ],
+   "lessons": [
+    "A new CSS class name clashed with an existing one (.pull-card): each tap added the wrong card. Grep class names first.",
+    "sed -i in Git Bash rewrote CRLF files to LF twice: use a Python byte replace.",
+    "Set age and price trend looked useful but did worse than a coin toss on a walk-forward check."
+   ]
+  },
+  {
    "title": "Desktop icon shows Pot of Greed, download 1.1.2",
    "date": "2026-12-03",
    "summary": "Same session: the shortcut icon gets a new file name per picture and plain-bitmap frames; app restarted; zip 1.1.2.",

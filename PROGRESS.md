@@ -4,7 +4,7 @@ Rip profit calculator for the owner's Yu-Gi-Oh! Whatnot streams: enter what the 
 see the expected profit after Whatnot's fees, its range, the chance of a loss and the break-even price; Live mode on
 the iPhone during a stream; History of real against predicted.
 
-## Where it stands (2026-12-03, evening)
+## Where it stands (2026-12-04)
 - Built, tested and installed on the PC; a home-screen app on the iPhone. Desktop + Start menu "YGOMath" opens it in
   its own Edge app window; "Stop YGOMath" in the Start menu. PC http://127.0.0.1:5480/; phone
   https://taco.tail060b61.ts.net:5481/ through `tailscale serve` (set up 2026-12-03 with `tools\phone_setup.py`,
@@ -12,15 +12,54 @@ the iPhone during a stream; History of real against predicted.
 - Look: dark duel-arena theme (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
   booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
   real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
-- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.1.2 built; 1.1.1 published).
-- Tests: 230 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
+- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.2.0 built 2026-12-04; 1.1.1 published).
+- Tests: 277 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
   pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
-  attribute / type / archetype break, giveaways; pack battles and hit-or-refund greyed out (Whatnot's rules).
+  attribute / type / archetype break, giveaways, rip and sell singles, sell sealed, bundles / mixed lots; pack
+  battles and hit-or-refund greyed out (Whatnot's rules). Compare finds formats that come close to break-even and
+  says Hold or sell from 35 monthly price archives (86 sets). Pulls tab: cards ripped, sold, and against cost.
 - Sources: fees from Whatnot's help pages (read 2026-12-02), pull rates for 21 products, prices from TCGCSV and
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
+### 2026-12-04: Pulls tab (ripped, sold, against cost), format finder, Hold or sell, download 1.2.0
+- **Break how-to + Sell sealed + ideas when every format loses** (6934a5f, e0f0502, fc91a25): pack and type breaks
+  show one slot's money and the steps (Card Breaks Policy points); new format Sell sealed (whole boxes at 90 / 100 /
+  110% of box market, not confirmed; a case batch is sold as its boxes); when every ticked format loses, Compare
+  shows ideas worked out with the same maths, the smallest loss judged per pack.
+- **Bundles / mixed lots and Find a format** (01ea739, d609cf9; owner asked to create formats and mix sets to get
+  near break-even): new format Bundles / mixed lots (several packs as one listing, one order fee, optionally with
+  packs of other batches). `POST /api/find` tries about 20 formats, sizes, prices and mixes at prices up to 150% of
+  market and ranks them by profit per pack; Try it on Plan carries every number. With no market price known it
+  leads with a warning (it had said best makes $3.54 at 150% of cost).
+- **Hold or sell** (owner asked it to learn whether a set will rise within a year): `ygomath/history.py` keeps one
+  TCGCSV price archive a month since 2024-02-08 (35 so far, each downloaded once) and every booster set's box price;
+  `calc.learn_hold` / `hold_advice`. Tested on the real history: set age and recent trend predicted worse than a
+  coin toss (38% against 51%), so sets are matched by kind only (core / special), judged with a walk-forward check,
+  and a firm call needs 55% right on 200+ cases. Found: core sets mostly fall (36% higher after 12 months), special
+  sets mostly rise (66%). BETB, GLVI and MAMO show Sell or rip soon. py7zr loads without Cryptodome (stand-ins).
+- **Pulls tab** (dc54779; owner asked for a running total of the singles ripped): pick a set, tap a card per pull
+  (most valuable first, search), Add bulk, a card not in the list with your own price, Set your own price, minus /
+  plus. Total = each card at 85% of market (range 70-100%) minus Whatnot fees per sale, under $1 to bulk; table
+  `pulls` (schema 2). A clash with Plan's `.pull-card` class made each tap add the card above: renamed `.pick-card`.
+- **Sold and compared with what you paid** (dc1022c; owner asked): Sold under each card (how many, price each, on
+  Whatnot or elsewhere) moves it to a Sold list with what was taken home, Undo puts it back (table `pull_sales`,
+  schema 3, money saved at the time of the sale). Per set: the batch and packs opened (cost shared evenly per pack)
+  or a typed amount; shows paid, sold so far, still held, and the end result with its range. Phone tables were
+  squeezed by long values: amounts only, detail in a line under them.
+- Resources 2026-12-04 22:28 (YGOMath running, not on a stream): YGOMath 1 process, CPU 0%, RAM 34 MB, ports 5480
+  5481, disk 273 MB (35 price archives); whole PC CPU 7% of 32 threads, RAM 25.2 of 64 GB, GPU 37%.
+- `sed -i` turned calc.py (2026-12-03) and sw.js (2026-12-04) from CRLF to LF: fixed, gotcha in CLAUDE.md.
+- Tests 230 -> 277 (test_find.py 20, test_pulls.py 13); e2e all checks pass; phone shots incl. `phone-pulls.png`
+  (the script taps Mark sold). Slop checks: reports 2026-12-03-YGOMath-6, 2026-12-04-YGOMath, -2, no hits.
+- YGOMath restarted with the owner's OK four times (2026-12-03 late x2, 2026-12-04 x2); the database upgraded to
+  schema 3 with the 3 batches kept.
+- Version 1.2.0: `dist/YGOMath-1.2.0.zip` built and tested unpacked (277 tests with the bundled Python, launcher on a
+  test port), Defender: no threats, SHA-256 324c52fdfd514f69e94bc74b4f06e55a220880036da70707fd5411e97674d2e1. Not
+  published (the owner's call). The zip has no py7zr, so its Hold card says it can't read price history. Open: owner to enter hits per case (GLVI Ultra Rares per box, BETB
+  Starlight / Ultra Rare Extended Art).
+
 ### 2026-12-03 (late): Desktop icon shows Pot of Greed, download 1.1.2
 - The Desktop and Start menu shortcuts still showed the old gold Y although `data/ygomath.ico` held Pot of Greed:
   Windows keeps the picture it remembers for an icon file name, and every frame of the .ico was PNG (small PNG
