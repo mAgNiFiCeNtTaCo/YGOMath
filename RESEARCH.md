@@ -68,6 +68,11 @@ limits (quotes in `research/fees_formats.md`, Part B).
 | Giveaways | Free entry; Whatnot picks a winner | Prize cost + label (about $4.47 if it ships alone; little or nothing extra if the winner also bought) + supplies | Allowed. No purchase may be required; no wheels |
 | Surprise Sets | A seller-made pool handed out at random | — | Allowed only with the Surprise Sets format, a full checklist, and no floor/ceiling talk |
 
+Surprise tab (added 2026-12-05): prices a Surprise Set under the Surprise Sets Policy row above (checklist, one
+listing per item, no floor / ceiling / average talk, no wheels; read 2026-12-03). The starting profit goal of 30%
+of the set's cost is **not confirmed**: it is a round number for the owner to change, not a market figure. Wheel
+games are not priced: the Gambling and Card Breaks policies ban wheels, physical or digital.
+
 Rip and sell singles (added 2026-12-03): no rule names it; opening your own product and selling the cards as
 singles is ordinary selling on Whatnot. The default sale share of 70 / 85 / 100% of TCGplayer market is **not
 confirmed**: no public data on what Yu-Gi-Oh singles sell for on Whatnot was found; the owner replaces it with

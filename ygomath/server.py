@@ -813,6 +813,7 @@ def _brief(r):
 # Pulls: cards already ripped and what they'd bring as singles
 # ---------------------------------------------------------------------------------------------
 PULLS_SETTING = "pulls"
+SURPRISE_SETTING = "surprise"                # {"name", "items", "price_cents", "target_bps", "pulls_per_buyer"}
 PULLS_COST_SETTING = "pulls_cost"            # {set code: {"batch_id", "packs"} or {"cents"}}
 SALES_LISTED = 200
 BULK_NAME = "Bulk cards"
@@ -1098,6 +1099,56 @@ def pull_settings_put(app, con, data):
     with db.tx(con):
         db.set_setting(con, PULLS_SETTING, clean)
     return pulls_view(app, con)
+
+
+def surprise_stored(con):
+    raw = db.get_setting(con, SURPRISE_SETTING, {}) or {}
+    return {"name": raw.get("name") or "", "items": list(raw.get("items") or []), "price_cents": raw.get("price_cents"),
+            "target_bps": raw.get("target_bps"), "pulls_per_buyer": raw.get("pulls_per_buyer")}
+
+
+def surprise_view(app, con):
+    """The saved Surprise Set, its numbers, and what can be added to it with its cost filled in."""
+    st = surprise_stored(con)
+    settings = {k: st[k] for k in ("target_bps", "pulls_per_buyer")}
+    fees_obj = fees_for_calc(app, load_fees(app, con))
+    result = plain(app.calc.surprise_set(st["items"], fees_obj, st["price_cents"], settings))
+    st["target_bps"], st["pulls_per_buyer"] = result["settings"]["target_bps"], result["settings"]["pulls_per_buyer"]
+    batches = []
+    for b in db.list_batches(con):
+        v = batch_view(app, con, b, with_market=True)
+        batches.append({"id": b["id"], "name": b["name"], "set_code": b["set_code"], "packs_left": v.get("packs_left"),
+                        "cost_per_pack_cents": v.get("cost_per_pack_cents"),
+                        "market_pack_cents": v.get("market_pack_cents")})
+    cards = [{"name": r["name"], "rarity": r["rarity"], "set_code": r["set_code"], "qty": r["qty"],
+              "market_cents": r.get("own_price_cents") if r.get("own_price_cents") is not None
+              else r.get("market_cents")}
+             for r in pulls_view(app, con)["rows"] if not r["bulk"]]
+    cards.sort(key=lambda c: -(c["market_cents"] or 0))
+    return {"set": st, "result": result, "sources": {"batches": batches, "pulls": cards[:200]}}
+
+
+def surprise_put(app, con, data):
+    """Saves the whole set: {name, items: [{name, qty, paid_cents, market_cents}], price_cents (null = suggested),
+    target_bps, pulls_per_buyer}."""
+    only_keys(data, {"name", "items", "price_cents", "target_bps", "pulls_per_buyer"})
+    cur = surprise_stored(con)
+    cur.update(data)
+    name = cur.get("name") or ""
+    if not isinstance(name, str):
+        raise BadInput("The set's name must be text.")
+    cur["name"] = " ".join(name.split())[:80]
+    for it in cur["items"] if isinstance(cur["items"], list) else ():
+        if isinstance(it, dict):
+            only_keys(it, {"name", "qty", "paid_cents", "market_cents"})
+    fees_obj = fees_for_calc(app, load_fees(app, con))
+    settings = {k: cur[k] for k in ("target_bps", "pulls_per_buyer")}
+    result = plain(app.calc.surprise_set(cur["items"], fees_obj, cur["price_cents"], settings))    # checks everything
+    cur["items"] = plain(app.calc.surprise_items(cur["items"]))
+    cur["target_bps"], cur["pulls_per_buyer"] = result["settings"]["target_bps"], result["settings"]["pulls_per_buyer"]
+    with db.tx(con):
+        db.set_setting(con, SURPRISE_SETTING, cur)
+    return surprise_view(app, con)
 
 
 def summarize(app, session, events):
@@ -1639,6 +1690,8 @@ ROUTES = [
     ("POST", r"/api/find", "api_find", False),
     ("GET", r"/api/history", "api_history", False),
     ("GET", r"/api/pulls", "api_pulls", False),
+    ("GET", r"/api/surprise", "api_surprise", False),
+    ("PUT", r"/api/surprise", "api_surprise_put", False),
     ("GET", r"/api/pulls/cards", "api_pulls_cards", False),
     ("POST", r"/api/pulls", "api_pull_add", False),
     ("POST", r"/api/pulls/clear", "api_pulls_clear", False),
@@ -1937,6 +1990,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_pulls(self, con, data):
         return pulls_view(self.app, con)
+
+    def api_surprise(self, con, data):
+        return surprise_view(self.app, con)
+
+    def api_surprise_put(self, con, data):
+        return surprise_put(self.app, con, data)
 
     def api_pulls_cards(self, con, data):
         return pull_cards(self.app, con, self.qs("set_code"), self.qs("q"))

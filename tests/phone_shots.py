@@ -226,6 +226,20 @@ def main():
         go(BASE + "/#live", 1.5)
         go(BASE + "/#pulls", 2.5)
         shot("pulls", full=True)
+        st, sv = call("PUT", "/api/surprise", {"items": [
+            {"name": "Brave Dragon (Secret Rare)", "qty": 1, "paid_cents": 4000, "market_cents": 4200},
+            {"name": "Beyond the Brave pack", "qty": 10, "paid_cents": 226, "market_cents": 209},
+            {"name": "Valiant Knight (Ultra Rare)", "qty": 4, "paid_cents": 500, "market_cents": 650},
+            {"name": "Holo from bulk", "qty": 15, "paid_cents": 50, "market_cents": 100}]})
+        assert st == 200, sv
+        go(BASE + "/#surprise", 2.5)
+        n_before = sv["result"]["pulls"]
+        js("(function(){var c=document.querySelector('#tab-surprise .sset-add'); c.querySelectorAll('.bulkrow button')[0].click();})()")
+        time.sleep(1.5)
+        st, sv = call("GET", "/api/surprise")
+        assert sv["result"]["pulls"] == n_before + 1, (n_before, sv["result"]["pulls"])
+        print("Add packs button works")
+        shot("surprise", full=True)
         go(BASE + "/#compare", 1)
         js("[...document.querySelectorAll('button')].find(b => /compare/i.test(b.textContent))?.click()")
         time.sleep(5)

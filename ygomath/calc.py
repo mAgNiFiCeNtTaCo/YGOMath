@@ -3002,6 +3002,207 @@ def pulls_compare(paid_cents, sold_net_cents, held_totals):
     return out
 
 
+# --------------------------------------------------------------------------- surprise sets
+SURPRISE_POLICY_URL = "https://help.whatnot.com/hc/en-us/articles/34107510260237-Surprise-Sets-Policy"
+SURPRISE_MAX_ROWS = 200           # different items in one set
+SURPRISE_MAX_PULLS = 2000         # pulls (listings) in one set
+SURPRISE_RUNS = 2000
+SURPRISE_SHARES = (2500, 5000, 7500)     # "if only this share of the pulls sells"
+SURPRISE_DEFAULTS = {"target_bps": 3000, "pulls_per_buyer": 1.0}
+SURPRISE_RULES = [
+    "Pick Surprise Sets as the show's main selling format.",
+    "Put the full checklist in the listing: every item with its brand, name, condition and how many.",
+    "One listing per item: sell exactly as many pulls as there are items in the set.",
+    "Never say the floor, the ceiling or the average value of the set, and don't call anything a prize.",
+    "One kind of item per set (Yu-Gi-Oh! only). Your own sealed repacks don't count as sealed product.",
+    "No wheels or machines to pick the item. Everything stays on screen and is shown in the same show.",
+]
+WHEEL_NOTE = ("Wheel games are not allowed on Whatnot, physical or digital, weighted or not (Gambling and "
+              "Purchase-Based Prize Policy, Card Breaks Policy, read 2026-12-03), so YGOMath doesn't price them. "
+              "A Surprise Set does the same job inside the rules.")
+
+
+def surprise_settings(raw=None):
+    s = dict(SURPRISE_DEFAULTS)
+    for k, v in (raw or {}).items():
+        if k in s and v is not None:
+            s[k] = v
+    t = s["target_bps"]
+    if isinstance(t, bool) or not isinstance(t, int) or not 0 <= t <= 100_000:
+        raise ValidationError("Profit you want must be between 0% and 1000% of what the set cost.", "target_bps")
+    s["pulls_per_buyer"] = _decimal(s["pulls_per_buyer"], "Pulls per buyer", "pulls_per_buyer")
+    return s
+
+
+def surprise_items(items):
+    if not isinstance(items, (list, tuple)):
+        raise ValidationError("The set's items must be a list.", "items")
+    if len(items) > SURPRISE_MAX_ROWS:
+        raise ValidationError(f"A set can hold {SURPRISE_MAX_ROWS} different items at most.", "items")
+    out = []
+    for i, it in enumerate(items):
+        if not isinstance(it, dict):
+            raise ValidationError("Each item needs a name, how many and what you paid.", "items")
+        name = it.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValidationError(f"Item {i + 1} needs a name.", "items")
+        name = " ".join(name.split())[:120]
+        qty = _count(it.get("qty", 1), f"How many of {name}", "items", minimum=1, maximum=SURPRISE_MAX_PULLS)
+        paid = _cents(it.get("paid_cents"), f"What you paid for {name}", "items")
+        market = it.get("market_cents")
+        market = None if market is None else _cents(market, f"Market value of {name}", "items")
+        out.append({"name": name, "qty": qty, "paid_cents": paid, "market_cents": market})
+    if sum(x["qty"] for x in out) > SURPRISE_MAX_PULLS:
+        raise ValidationError(f"A set can hold {SURPRISE_MAX_PULLS:,} pulls at most.", "items")
+    return out
+
+
+def surprise_set(items, fees, price_cents=None, settings=None, runs=SURPRISE_RUNS, seed=DEFAULT_SEED):
+    """Price a Surprise Set (a pool of items handed out at random, one listing per item, every pull the same price)
+    from what its items cost you.
+
+    items: [{"name", "qty", "paid_cents" (each), "market_cents" (each, or None)}]. price_cents: the price per pull to
+    work the numbers at; None = the lowest price that reaches the profit you want (settings["target_bps"] of the
+    set's cost), rounded up to a whole dollar. Whatnot's fees are per pull, averaged over a buyer's first order (it
+    carries the shipping charge) and the later ones; your label and supplies are shared by the pulls of one buyer.
+
+    Sold out, the result is exact: every item leaves, so luck plays no part. When only part of the set sells, which
+    items left is random: `partial` gives the middle result, the range 9 times in 10, and the chance of a loss
+    against the cost of the items that left (the rest are still yours).
+    """
+    f = _fees(fees)
+    s = surprise_settings(settings)
+    rows = surprise_items(items)
+    n = sum(x["qty"] for x in rows)
+    cost = sum(x["qty"] * x["paid_cents"] for x in rows)
+    out = {"pulls": n, "cost_cents": cost, "settings": s, "rules": list(SURPRISE_RULES),
+           "policy_url": SURPRISE_POLICY_URL, "wheel_note": WHEEL_NOTE, "warnings": []}
+    if n == 0:
+        out.update({"items": [], "price_cents": None, "text": "Add what goes in the set to see a price."})
+        return out
+    per_buyer = s["pulls_per_buyer"]
+    ship_each = (f.seller_shipping_cents + f.supplies_cents) / per_buyer
+    rc = lambda x: int(math.floor(x + 0.5))  # noqa: E731
+
+    def net_each(price):                 # what one pull leaves you, before the item's cost (not rounded)
+        return price - _avg_order_fees(price, f, per_buyer) - ship_each
+
+    def profit_at(price):                # the whole set sold
+        return rc(n * net_each(price)) - cost
+
+    def lowest_price(goal):
+        """Lowest price per pull whose sold-out profit reaches goal. Fees are rounded one by one, so the take can dip
+        a cent as the price rises: after bisection the cents just below are checked too."""
+        if profit_at(1) >= goal:
+            return 1
+        hi = 100
+        while profit_at(hi) < goal:
+            hi *= 2
+            if hi > MAX_CENTS:
+                return None
+        lo = 1
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if profit_at(mid) >= goal:
+                hi = mid
+            else:
+                lo = mid
+        best = hi
+        for q in range(hi - 2, max(1, hi - 1 - BREAK_EVEN_SCAN_MAX) - 1, -1):
+            if profit_at(q) >= goal:
+                best = q
+        return best
+
+    goal = rc(cost * s["target_bps"] / 10000)
+    be = lowest_price(0)
+    target = lowest_price(goal)
+    out["break_even_cents"] = be
+    out["target_cents"] = target
+    out["target_profit_cents"] = goal
+    suggested = _round_up(target, 100) if target is not None else None
+    out["suggested_cents"] = suggested
+    if price_cents is None:
+        price, out["price_from"] = suggested, "suggested"
+    else:
+        price, out["price_from"] = _cents(price_cents, "Price per pull", "price_cents", minimum=1), "yours"
+    out["price_cents"] = price
+    if price is None:
+        out["text"] = "No price up to $1,000,000 a pull covers this set. Check the costs."
+        out["items"] = []
+        return out
+
+    net = net_each(price)
+    fees_each = _avg_order_fees(price, f, per_buyer)
+    profit = profit_at(price)
+    out["per_pull"] = {"price_cents": price, "fees_cents": rc(fees_each), "shipping_cents": rc(ship_each),
+                       "net_cents": rc(net), "cost_cents": rc(cost / n), "profit_cents": rc(net - cost / n)}
+    out["sold_out"] = {"sales_cents": n * price, "fees_cents": rc(n * fees_each), "shipping_cents": rc(n * ship_each),
+                       "cost_cents": cost, "profit_cents": profit,
+                       "profit_bps": int(math.floor(10000 * profit / cost + 0.5)) if cost else None}
+    out["pulls_to_cover"] = (min(n, int(math.ceil(cost / net))) if net > 0 and net * n >= cost else None)
+
+    # each item: your result when it is the one pulled, and (for your eyes only) what the buyer got for the price
+    known = [x for x in rows if x["market_cents"] is not None]
+    items_out = []
+    for x in rows:
+        m = x["market_cents"]
+        items_out.append({**x, "chance_bps": int(math.floor(10000 * x["qty"] / n + 0.5)),
+                          "result_cents": rc(net) - x["paid_cents"],
+                          "buyer_bps": None if m is None else int(math.floor(10000 * m / price + 0.5))})
+    out["items"] = items_out
+    known_n = sum(x["qty"] for x in known)
+    private = {"market_known_pulls": known_n, "market_cents": None}
+    if known_n:
+        mk = sum(x["qty"] * x["market_cents"] for x in known)
+        under = sum(x["qty"] for x in known if x["market_cents"] < price)
+        private.update({"market_cents": mk, "average_cents": rc(mk / known_n),
+                        "lowest_cents": min(x["market_cents"] for x in known),
+                        "highest_cents": max(x["market_cents"] for x in known),
+                        "under_price_pulls": under,
+                        "under_price_bps": int(math.floor(10000 * under / known_n + 0.5)),
+                        "sales_vs_market_bps": (int(math.floor(10000 * known_n * price / mk + 0.5)) if mk else None)})
+    out["private"] = private
+
+    # only part of the set sells: which items left is luck
+    pool = [x["paid_cents"] for x in rows for _ in range(x["qty"])]
+    rng = random.Random(seed)
+    runs = max(100, min(int(runs), SURPRISE_RUNS))
+    partial = []
+    for share in SURPRISE_SHARES:
+        k = max(1, min(n - 1, rc(n * share / 10000)))
+        if n < 2 or any(q["pulls"] == k for q in partial):
+            continue
+        take = rc(k * net)
+        results = sorted(take - sum(rng.sample(pool, k)) for _ in range(runs))
+        partial.append({"share_bps": share, "pulls": k, "take_cents": take,
+                        "p5_cents": _percentile(results, 0.05), "p50_cents": _percentile(results, 0.50),
+                        "p95_cents": _percentile(results, 0.95),
+                        "loss_bps": int(math.floor(10000 * sum(1 for r in results if r < 0) / runs + 0.5)),
+                        "cash_vs_set_cents": take - cost})
+    out["partial"] = partial
+
+    w = out["warnings"]
+    if be is not None and price < be:
+        w.append(f"At {fmt_money(price)} a pull the set loses {fmt_money(-profit)} even sold out. It needs "
+                 f"{fmt_money(be)} a pull to break even.")
+    if len(known) < len(rows):
+        w.append("Some items have no market value typed in, so the buyer's side of the numbers leaves them out.")
+    if known_n and private["under_price_bps"] >= 7000:
+        w.append(f"{private['under_price_pulls']} of {known_n} pulls hand the buyer something worth less than the "
+                 "price. Buyers notice when most pulls are a letdown: add value or lower the price.")
+    if price < 300:
+        w.append("Cheap pulls lose a big share to Whatnot's fixed fee on every order "
+                 f"({fmt_money(rc(fees_each))} of each {fmt_money(price)}).")
+    if profit >= 0:
+        out["text"] = (f"At {fmt_money(price)} a pull, selling all {n:,} pulls brings {fmt_money(profit)} over the "
+                       f"{fmt_money(cost)} the set cost you, after Whatnot's fees. That part is exact: every item "
+                       "leaves, so luck plays no part. The risk is pulls that don't sell.")
+    else:
+        out["text"] = (f"At {fmt_money(price)} a pull, selling all {n:,} pulls leaves you {fmt_money(-profit)} short "
+                       f"of the {fmt_money(cost)} the set cost you, after Whatnot's fees.")
+    return out
+
+
 # --------------------------------------------------------------------------- live + history
 
 def live_summary(events, fees, cost_per_pack_cents, prediction=None):

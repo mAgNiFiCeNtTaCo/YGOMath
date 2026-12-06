@@ -112,6 +112,23 @@ A running total of the singles you pulled, kept on the PC and the phone alike.
 - **Clear all pulls** empties the list of cards you hold; **Clear the sold list** empties the sales (both ask
   first).
 
+## Surprise tab: a price for a Surprise Set
+A Surprise Set is a pool of items handed out at random, one listing per item, every pull the same price.
+- Add what goes in: packs from a batch (their cost per pack is filled in), a card from your Pulls (type what it
+  cost you), or anything else with a name, how many and what you paid for one. Market value is optional.
+- The top shows the price per pull: the lowest price that reaches the profit you want (30% of what the set cost,
+  change it there), rounded up to a whole dollar, after Whatnot's fees on every pull. Type your own price to see
+  its numbers. Break-even price, what you keep per pull, and the sold-out profit are in the table. Sold out, the
+  profit is exact, because every item leaves.
+- **In the set** shows, per item, how often it comes up and your result on that pull (a chase card loses on its
+  own pull; the cheap items pay for it).
+- **If it doesn't sell out**: which items leave first is luck, so this shows the middle result, the range 9
+  times in 10 and the chance of a loss when a quarter, half or three quarters of the pulls sell.
+- **For your eyes only**: market value of the set, average, lowest and highest pull. Whatnot doesn't let you tell
+  buyers the floor, ceiling or average, so keep these off the stream.
+- **Checklist for the listing**: the item list Whatnot wants in the description; add conditions before posting.
+- Wheel games are not priced: Whatnot bans wheels, physical or digital.
+
 ## Find a format and Hold or sell (Compare tab)
 - **Find a format** tries about 20 ways to sell the batch and lists the best by profit per pack: single packs at
   several prices, bundles of 2, 3, 5 and 10 packs, lots mixed with each of your other batches, pack breaks, rip and

@@ -294,6 +294,21 @@ purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4
   first), `sales_count`, and per set in `by_set`: `sold`, `cost` {paid_cents, words, batch_id, packs, packs_total |
   cents | note}, `compare` (or null with no cost), `batches` (the set's batches, archived too).
 
+## Added 2026-12-05: Surprise tab
+- `calc.surprise_set(items, fees, price_cents=None, settings=None, runs, seed)`; items `[{name, qty, paid_cents,
+  market_cents | None}]` (200 rows, 2,000 pulls at most); settings `SURPRISE_DEFAULTS` {target_bps 3000,
+  pulls_per_buyer 1.0}. -> {pulls, cost_cents, break_even_cents, target_cents, target_profit_cents,
+  suggested_cents (target rounded up to a dollar), price_cents, price_from "suggested" | "yours", per_pull {price,
+  fees, shipping, net, cost, profit}, sold_out {sales, fees, shipping, cost, profit_cents, profit_bps},
+  pulls_to_cover, items [+ chance_bps, result_cents, buyer_bps], private {market_cents, average, lowest, highest,
+  under_price_pulls, under_price_bps, sales_vs_market_bps}, partial [{share_bps, pulls, take_cents, p5/p50/p95_cents,
+  loss_bps, cash_vs_set_cents}], warnings, text, rules, policy_url, wheel_note}. Sold out is exact; `partial` is a
+  seeded shuffle (2,000 runs). Break-even scans down after bisection, like the formats.
+- `GET /api/surprise` -> {set {name, items, price_cents, target_bps, pulls_per_buyer}, result, sources {batches
+  [{id, name, set_code, packs_left, cost_per_pack_cents, market_pack_cents}], pulls [{name, rarity, set_code, qty,
+  market_cents}]}}. `PUT /api/surprise` with any of the set's keys saves it (setting `surprise`) and answers the
+  same view; a refused save changes nothing. Adding to a set does not change batches or Pulls.
+
 ## Added 2026-12-03 (late): format finder, price history, Hold or sell
 - `POST /api/find` {batch_id} -> calc.find_formats (the owner's other batches with packs left go in for mixed lots;
   market prices from the price basis, history=False).

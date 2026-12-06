@@ -1,0 +1,140 @@
+"""The Surprise tab: a price per pull for a Surprise Set, from what its items cost. No internet."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ygomath import calc, db  # noqa: E402
+import test_server  # noqa: E402
+
+FEES = calc.FeeSettings()
+ITEMS = [{"name": "Chase card", "qty": 1, "paid_cents": 4000, "market_cents": 6000},
+         {"name": "BETB pack", "qty": 10, "paid_cents": 226, "market_cents": 209},
+         {"name": "Mid card", "qty": 4, "paid_cents": 500, "market_cents": 800},
+         {"name": "Bulk holo", "qty": 15, "paid_cents": 50, "market_cents": None}]
+
+
+def sold_out_profit(price, n, cost):
+    """The whole set sold, one pull per buyer: every order is a first order."""
+    fee = calc.order_fees(price, FEES, True)["total_fees_cents"]
+    return n * (price - fee) - cost
+
+
+class SurpriseSet(unittest.TestCase):
+    def test_totals_and_exact_sold_out_profit(self):
+        r = calc.surprise_set(ITEMS, FEES, price_cents=500)
+        self.assertEqual((r["pulls"], r["cost_cents"]), (30, 9010))
+        self.assertEqual(r["price_from"], "yours")
+        self.assertEqual(r["sold_out"]["profit_cents"], sold_out_profit(500, 30, 9010))
+        self.assertEqual(r["sold_out"]["sales_cents"], 15000)
+        self.assertEqual(r["per_pull"]["net_cents"] * 30, r["sold_out"]["profit_cents"] + 9010)
+
+    def test_break_even_is_the_lowest_price_that_does_not_lose(self):
+        r = calc.surprise_set(ITEMS, FEES)
+        be = r["break_even_cents"]
+        self.assertGreaterEqual(sold_out_profit(be, 30, 9010), 0)
+        for lower in range(max(1, be - 60), be):                     # fees are rounded one by one: check a stretch
+            self.assertLess(sold_out_profit(lower, 30, 9010), 0, lower)
+
+    def test_target_and_suggested_price(self):
+        r = calc.surprise_set(ITEMS, FEES)
+        goal = r["target_profit_cents"]
+        self.assertEqual(goal, 2703)                                  # 30% of $90.10
+        self.assertGreaterEqual(sold_out_profit(r["target_cents"], 30, 9010), goal)
+        self.assertLess(sold_out_profit(r["target_cents"] - 1, 30, 9010), goal)
+        self.assertEqual(r["suggested_cents"] % 100, 0)               # a whole dollar, never below the target
+        self.assertGreaterEqual(r["suggested_cents"], r["target_cents"])
+        self.assertEqual((r["price_cents"], r["price_from"]), (r["suggested_cents"], "suggested"))
+        more = calc.surprise_set(ITEMS, FEES, settings={"target_bps": 6000})
+        self.assertGreater(more["target_cents"], r["target_cents"])
+
+    def test_each_item_and_the_private_numbers(self):
+        r = calc.surprise_set(ITEMS, FEES, price_cents=500)
+        chase, pack = r["items"][0], r["items"][1]
+        net = r["per_pull"]["net_cents"]
+        self.assertEqual(chase["result_cents"], net - 4000)           # the chase card always loses on its own pull
+        self.assertEqual(pack["result_cents"], net - 226)
+        self.assertAlmostEqual(sum(x["chance_bps"] for x in r["items"]), 10000, delta=2)   # each share is rounded
+        self.assertEqual(chase["buyer_bps"], 120000)                  # $60 for $5
+        pv = r["private"]
+        self.assertEqual(pv["market_known_pulls"], 15)                # the 15 bulk holos have no market value
+        self.assertEqual((pv["lowest_cents"], pv["highest_cents"]), (209, 6000))
+        self.assertEqual(pv["under_price_pulls"], 10)
+        self.assertTrue(any("no market value" in w for w in r["warnings"]))
+
+    def test_partial_sales_have_a_range_and_a_chance_of_loss(self):
+        r = calc.surprise_set(ITEMS, FEES, price_cents=500)
+        self.assertEqual([x["pulls"] for x in r["partial"]], [8, 15, 23])
+        for x in r["partial"]:
+            self.assertLessEqual(x["p5_cents"], x["p50_cents"])
+            self.assertLessEqual(x["p50_cents"], x["p95_cents"])
+            self.assertTrue(0 <= x["loss_bps"] <= 10000)
+        self.assertGreater(r["partial"][0]["loss_bps"], 0)            # the chase card can leave in the first 8
+        self.assertEqual(r["partial"], calc.surprise_set(ITEMS, FEES, price_cents=500)["partial"])   # same seed
+        self.assertIsNotNone(r["pulls_to_cover"])
+
+    def test_a_price_under_break_even_says_so(self):
+        r = calc.surprise_set(ITEMS, FEES, price_cents=200)
+        self.assertLess(r["sold_out"]["profit_cents"], 0)
+        self.assertIsNone(r["pulls_to_cover"])
+        self.assertTrue(any("break even" in w for w in r["warnings"]))
+        self.assertIn("short", r["text"])
+        self.assertNotIn("guarantee", (r["text"] + " ".join(r["warnings"])).lower())
+
+    def test_empty_set_and_bad_input(self):
+        r = calc.surprise_set([], FEES)
+        self.assertEqual((r["pulls"], r["price_cents"]), (0, None))
+        self.assertTrue(any("wheel" in t.lower() for t in r["rules"]))
+        for bad in ([{"name": "", "qty": 1, "paid_cents": 5}], [{"name": "x", "qty": 0, "paid_cents": 5}],
+                    [{"name": "x", "qty": 1}], [{"name": "x", "qty": 1, "paid_cents": -1}],
+                    [{"name": "x", "qty": calc.SURPRISE_MAX_PULLS + 1, "paid_cents": 1}], "nope"):
+            with self.assertRaises(calc.ValidationError):
+                calc.surprise_set(bad, FEES)
+        with self.assertRaises(calc.ValidationError):
+            calc.surprise_set(ITEMS, FEES, settings={"target_bps": -1})
+
+    def test_one_item_set_has_no_partial_table(self):
+        r = calc.surprise_set([{"name": "Only", "qty": 1, "paid_cents": 300}], FEES)
+        self.assertEqual(r["partial"], [])
+        self.assertGreaterEqual(r["price_cents"], r["break_even_cents"])
+
+
+class SurpriseServer(test_server.ServerCase):
+    CALC = calc
+    PORT, PHONE_PORT = 5486, 0
+
+    def setUp(self):
+        con = db.connect(self.data)
+        try:
+            with db.tx(con):
+                db.set_setting(con, "surprise", {})
+        finally:
+            con.close()
+
+    def test_save_price_and_sources(self):
+        v = self.ok("GET", "/api/surprise")
+        self.assertEqual(v["result"]["pulls"], 0)
+        b = self.ok("POST", "/api/batches", dict(test_server.BATCH))
+        v = self.ok("PUT", "/api/surprise", {"items": ITEMS})
+        self.assertEqual(v["result"]["pulls"], 30)
+        self.assertEqual(v["result"]["price_from"], "suggested")
+        src = [x for x in v["sources"]["batches"] if x["id"] == b["id"]][0]
+        self.assertEqual(src["cost_per_pack_cents"], b["cost_per_pack_cents"])
+        v = self.ok("PUT", "/api/surprise", {"price_cents": 450, "target_bps": 5000, "pulls_per_buyer": 2})
+        self.assertEqual((v["set"]["price_cents"], v["result"]["price_cents"]), (450, 450))
+        self.assertEqual(v["result"]["settings"]["target_bps"], 5000)
+        self.assertEqual(len(v["set"]["items"]), 4)                  # a partial save keeps the items
+        again = self.ok("GET", "/api/surprise")
+        self.assertEqual(again["result"]["sold_out"], v["result"]["sold_out"])
+        self.refused("PUT", "/api/surprise", {"items": [{"name": "x", "qty": 1}]})          # no cost
+        self.refused("PUT", "/api/surprise", {"items": [{"name": "x", "qty": 1, "paid_cents": 1, "extra": 1}]})
+        self.assertEqual(len(self.ok("GET", "/api/surprise")["set"]["items"]), 4)            # a refused save changes nothing
+        v = self.ok("PUT", "/api/surprise", {"items": [], "price_cents": None})
+        self.assertEqual(v["result"]["pulls"], 0)
+        self.ok("DELETE", "/api/batches/%d" % b["id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
