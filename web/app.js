@@ -2316,7 +2316,7 @@
       c.appendChild(el('p', { class: 'help', text: 'Say what a pull starts at, the big item and what the other pulls are. YGOMath works out how many of the others it takes per big item, like 30 packs to 1 box.' }));
       var price = numIn('num-m', 'Starting price per pull', store('surprise.start') || '5.00', 'decimal', '5.00');
       var top = el('select', { 'aria-label': 'The big item' }), fil = el('select', { 'aria-label': 'The other pulls' });
-      bs.forEach(function (b) { top.appendChild(el('option', { value: String(b.id), text: b.name + ' box (' + num(b.packs_per_box) + ' packs, cost you ' + money(b.cost_per_box_cents) + ')' })); });
+      bs.forEach(function (b) { if (b.unit) top.appendChild(el('option', { value: String(b.id), text: b.name + ' ' + b.unit + ' (' + num(b.packs_per_box) + ' packs, cost you ' + money(b.cost_per_box_cents) + ')' })); });
       top.appendChild(el('option', { value: 'other', text: 'Something else' }));
       if (bs.length > 1) fil.appendChild(el('option', { value: 'all', text: 'Compare the packs of all my batches' }));
       bs.forEach(function (b) { fil.appendChild(el('option', { value: String(b.id), text: b.name + ' pack (cost you ' + money(b.cost_per_pack_cents) + ')' })); });
@@ -2348,7 +2348,7 @@
         if (!price.value.trim() || pm.msg || !(pm.value >= 1)) { e.textContent = 'Type the starting price, like 5.00.'; return; }
         if (q.msg || !(q.value >= 1) || q.value > 50) { e.textContent = 'Big items: 1 to 50.'; return; }
         if (top.value === 'other') t = typed(tn, tc, 'the big item');
-        else { var tb = batch(top.value); t = { name: tb.name + ' box', paid_cents: tb.cost_per_box_cents, market_cents: isNum(tb.market_box_cents) ? tb.market_box_cents : null }; }
+        else { var tb = batch(top.value); t = { name: tb.name + ' ' + tb.unit, paid_cents: tb.cost_per_box_cents, market_cents: isNum(tb.market_box_cents) ? tb.market_box_cents : null }; }
         if (!t) return;
         if (fil.value === 'other') { var one = typed(fn, fc, 'the other pulls'); if (!one) return; fs = [one]; }
         else if (fil.value === 'all') fs = bs.map(packOf);

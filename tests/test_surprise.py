@@ -176,6 +176,13 @@ class SurpriseServer(test_server.ServerCase):
         v = self.ok("PUT", "/api/surprise", {"items": [], "price_cents": None})
         self.assertEqual(v["result"]["pulls"], 0)
         self.assertEqual(src["cost_per_box_cents"], 5435)                # $108.70 for 2 boxes
+        self.assertEqual((src["unit"], src["packs_per_box"]), ("box", 24))
+        case = self.ok("POST", "/api/batches", dict(test_server.BATCH, name="A case", kind="case", quantity=1,
+                                                     packs_per_unit=288, price_paid_cents=60000, tax_paid_cents=0,
+                                                     shipping_in_cents=0))
+        csrc = [x for x in self.ok("GET", "/api/surprise")["sources"]["batches"] if x["id"] == case["id"]][0]
+        self.assertEqual((csrc["unit"], csrc["packs_per_box"], csrc["cost_per_box_cents"]), ("box", 24, 5000))
+        self.ok("DELETE", "/api/batches/%d" % case["id"])                # a case is offered as one of its boxes
         s = self.ok("POST", "/api/surprise/suggest", {
             "price_cents": 500, "top": {"name": "box", "paid_cents": 6672},
             "fillers": [{"name": "dear pack", "paid_cents": 300}, {"name": "cheap pack", "paid_cents": 200},

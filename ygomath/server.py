@@ -1120,15 +1120,30 @@ def surprise_view(app, con):
         batches.append({"id": b["id"], "name": b["name"], "set_code": b["set_code"], "packs_left": v.get("packs_left"),
                         "cost_per_pack_cents": v.get("cost_per_pack_cents"),
                         "market_pack_cents": v.get("market_pack_cents"),
-                        "packs_per_box": b["packs_per_unit"],
-                        "cost_per_box_cents": app.calc.packs_cost(v["total_cost_cents"], b["quantity"], 1),
-                        "market_box_cents": v.get("market_box_cents")})
+                        **_sealed_source(app, con, b, v)})
     cards = [{"name": r["name"], "rarity": r["rarity"], "set_code": r["set_code"], "qty": r["qty"],
               "market_cents": r.get("own_price_cents") if r.get("own_price_cents") is not None
               else r.get("market_cents")}
              for r in pulls_view(app, con)["rows"] if not r["bulk"]]
     cards.sort(key=lambda c: -(c["market_cents"] or 0))
     return {"set": st, "result": result, "sources": {"batches": batches, "pulls": cards[:200]}}
+
+
+def _sealed_source(app, con, b, v):
+    """One sealed unit of a batch as a big item: a box of the set's size when the batch is a case that splits into
+    boxes, else the batch's own unit. Its cost is that many packs' share of what the batch cost."""
+    ppu, packs = b["packs_per_unit"], v.get("packs") or 0
+    entry = (pullrates.entry(con, b["set_code"]) if b["set_code"] else None) or {}
+    ppb = entry.get("packs_per_box")
+    if isinstance(ppb, int) and not isinstance(ppb, bool) and 2 <= ppb <= ppu and ppu % ppb == 0:
+        size, unit = ppb, "box"
+    else:
+        size, unit = ppu, "case" if b["kind"] == "case" else "box"
+    if not packs or size > packs or size < 2:
+        return {"unit": None, "packs_per_box": None, "cost_per_box_cents": None, "market_box_cents": None}
+    return {"unit": unit, "packs_per_box": size,
+            "cost_per_box_cents": app.calc.packs_cost(v["total_cost_cents"], packs, size),
+            "market_box_cents": v.get("market_box_cents") if unit == "box" else None}
 
 
 def surprise_put(app, con, data):
