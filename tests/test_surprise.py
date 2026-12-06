@@ -101,6 +101,48 @@ class SurpriseSet(unittest.TestCase):
         self.assertGreaterEqual(r["price_cents"], r["break_even_cents"])
 
 
+class SurpriseMix(unittest.TestCase):
+    BOX = {"name": "box", "paid_cents": 6672}
+    PACK = {"name": "pack", "paid_cents": 278}
+
+    def test_rate_breaks_even_and_one_filler_fewer_does_not(self):
+        r = calc.surprise_mix(500, self.BOX, self.PACK, FEES)
+        self.assertTrue(r["possible"])
+        be = r["options"][0]
+        self.assertEqual(be["goal_bps"], 0)
+        n = be["fillers"]
+        self.assertGreaterEqual(sold_out_profit(500, n + 1, n * 278 + 6672), 0)
+        self.assertLess(sold_out_profit(500, n, (n - 1) * 278 + 6672), 0)
+        self.assertEqual(be["profit_cents"], sold_out_profit(500, n + 1, n * 278 + 6672))
+        self.assertEqual(be["items"], [{"name": "box", "qty": 1, "paid_cents": 6672, "market_cents": None},
+                                       {"name": "pack", "qty": n, "paid_cents": 278, "market_cents": None}])
+        full = calc.surprise_set(be["items"], FEES, price_cents=500)        # the builder and the pricer agree
+        self.assertEqual(full["sold_out"]["profit_cents"], be["profit_cents"])
+
+    def test_more_profit_needs_more_fillers_and_some_goals_are_out_of_reach(self):
+        r = calc.surprise_mix(500, self.BOX, self.PACK, FEES)
+        got = [o["fillers"] for o in r["options"] if o.get("fillers")]
+        self.assertEqual(got, sorted(got))
+        self.assertGreater(len(got), 1)
+        for o in r["options"]:
+            if o.get("fillers"):
+                self.assertGreaterEqual(o["profit_bps"], o["goal_bps"] - 1)
+        self.assertIsNone(r["options"][-1]["fillers"])               # 50% over cost can't be had from $1.18 a pull
+        two = calc.surprise_mix(500, self.BOX, self.PACK, FEES, top_qty=2)
+        self.assertGreater(two["options"][0]["fillers"], r["options"][0]["fillers"])
+
+    def test_a_filler_that_loses_on_every_pull_is_refused_with_the_price_it_needs(self):
+        r = calc.surprise_mix(300, self.BOX, self.PACK, FEES)
+        self.assertFalse(r["possible"])
+        self.assertEqual(r["options"], [])
+        fee = lambda p: calc.order_fees(p, FEES, True)["total_fees_cents"]  # noqa: E731
+        self.assertGreater(r["min_price_cents"] - fee(r["min_price_cents"]), 278)
+        self.assertLessEqual(r["min_price_cents"] - 1 - fee(r["min_price_cents"] - 1), 278)
+        self.assertIn("loses money", r["text"])
+        with self.assertRaises(calc.ValidationError):
+            calc.surprise_mix(0, self.BOX, self.PACK, FEES)
+
+
 class SurpriseServer(test_server.ServerCase):
     CALC = calc
     PORT, PHONE_PORT = 5486, 0
@@ -133,6 +175,15 @@ class SurpriseServer(test_server.ServerCase):
         self.assertEqual(len(self.ok("GET", "/api/surprise")["set"]["items"]), 4)            # a refused save changes nothing
         v = self.ok("PUT", "/api/surprise", {"items": [], "price_cents": None})
         self.assertEqual(v["result"]["pulls"], 0)
+        self.assertEqual(src["cost_per_box_cents"], 5435)                # $108.70 for 2 boxes
+        s = self.ok("POST", "/api/surprise/suggest", {
+            "price_cents": 500, "top": {"name": "box", "paid_cents": 6672},
+            "fillers": [{"name": "dear pack", "paid_cents": 300}, {"name": "cheap pack", "paid_cents": 200},
+                        {"name": "too dear", "paid_cents": 450}]})
+        self.assertEqual([r["filler"]["name"] for r in s["rows"]], ["cheap pack", "dear pack", "too dear"])
+        self.assertFalse(s["rows"][2]["possible"])
+        self.refused("POST", "/api/surprise/suggest", {"price_cents": 500, "top": {"name": "box", "paid_cents": 1},
+                                                        "fillers": []})
         self.ok("DELETE", "/api/batches/%d" % b["id"])
 
 

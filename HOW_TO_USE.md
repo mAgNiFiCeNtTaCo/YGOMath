@@ -127,6 +127,12 @@ A Surprise Set is a pool of items handed out at random, one listing per item, ev
 - **For your eyes only**: market value of the set, average, lowest and highest pull. Whatnot doesn't let you tell
   buyers the floor, ceiling or average, so keep these off the stream.
 - **Checklist for the listing**: the item list Whatnot wants in the description; add conditions before posting.
+- **Build it from a starting price**: type what a pull starts at (like $5.00), pick the big item (a box of one
+  of your batches, or something else with its cost) and what the other pulls are (packs of a batch, all your
+  batches compared, or something else). It gives the rate for break-even and for 15 / 30 / 50% profit, like 33
+  packs to 1 box, and **Use this** builds that set at that price. If a filler pull loses money at your price it
+  says so and names the lowest starting price that works. With an auction, the profit shown is for every pull
+  selling at the start; higher bids are extra.
 - Wheel games are not priced: Whatnot bans wheels, physical or digital.
 
 ## Find a format and Hold or sell (Compare tab)

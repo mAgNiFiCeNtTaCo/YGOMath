@@ -1119,7 +1119,10 @@ def surprise_view(app, con):
         v = batch_view(app, con, b, with_market=True)
         batches.append({"id": b["id"], "name": b["name"], "set_code": b["set_code"], "packs_left": v.get("packs_left"),
                         "cost_per_pack_cents": v.get("cost_per_pack_cents"),
-                        "market_pack_cents": v.get("market_pack_cents")})
+                        "market_pack_cents": v.get("market_pack_cents"),
+                        "packs_per_box": b["packs_per_unit"],
+                        "cost_per_box_cents": app.calc.packs_cost(v["total_cost_cents"], b["quantity"], 1),
+                        "market_box_cents": v.get("market_box_cents")})
     cards = [{"name": r["name"], "rarity": r["rarity"], "set_code": r["set_code"], "qty": r["qty"],
               "market_cents": r.get("own_price_cents") if r.get("own_price_cents") is not None
               else r.get("market_cents")}
@@ -1149,6 +1152,33 @@ def surprise_put(app, con, data):
     with db.tx(con):
         db.set_setting(con, SURPRISE_SETTING, cur)
     return surprise_view(app, con)
+
+
+def surprise_suggest(app, con, data):
+    """{price_cents, top {name, paid_cents, market_cents}, top_qty, fillers [{name, paid_cents, market_cents}]}:
+    the rate for each filler, the one needing the fewest pulls for the profit you want first."""
+    only_keys(data, {"price_cents", "top", "top_qty", "fillers"})
+    fillers = data.get("fillers")
+    if not isinstance(fillers, list) or not 1 <= len(fillers) <= 20:
+        raise BadInput("Pick what the other pulls are (the filler).")
+    if not isinstance(data.get("top"), dict):
+        raise BadInput("Pick the big item.")
+    st = surprise_stored(con)
+    settings = {k: st[k] for k in ("target_bps", "pulls_per_buyer")}
+    fees_obj = fees_for_calc(app, load_fees(app, con))
+    rows = []
+    for fl in fillers:
+        if not isinstance(fl, dict):
+            raise BadInput("Pick what the other pulls are (the filler).")
+        rows.append(plain(app.calc.surprise_mix(data.get("price_cents"), data["top"], fl, fees_obj, settings,
+                                                data.get("top_qty", 1))))
+    target = plain(app.calc.surprise_settings(settings))["target_bps"]
+
+    def rank(r):
+        o = next((x for x in r["options"] if x["goal_bps"] == target and x.get("fillers")), None)
+        return (0, o["pulls"]) if o else (1, 0) if r["possible"] else (2, 0)
+    rows.sort(key=rank)
+    return {"rows": rows, "target_bps": target}
 
 
 def summarize(app, session, events):
@@ -1692,6 +1722,7 @@ ROUTES = [
     ("GET", r"/api/pulls", "api_pulls", False),
     ("GET", r"/api/surprise", "api_surprise", False),
     ("PUT", r"/api/surprise", "api_surprise_put", False),
+    ("POST", r"/api/surprise/suggest", "api_surprise_suggest", False),
     ("GET", r"/api/pulls/cards", "api_pulls_cards", False),
     ("POST", r"/api/pulls", "api_pull_add", False),
     ("POST", r"/api/pulls/clear", "api_pulls_clear", False),
@@ -1996,6 +2027,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_surprise_put(self, con, data):
         return surprise_put(self.app, con, data)
+
+    def api_surprise_suggest(self, con, data):
+        return surprise_suggest(self.app, con, data)
 
     def api_pulls_cards(self, con, data):
         return pull_cards(self.app, con, self.qs("set_code"), self.qs("q"))

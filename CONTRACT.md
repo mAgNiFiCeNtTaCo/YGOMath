@@ -308,6 +308,12 @@ purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4
   [{id, name, set_code, packs_left, cost_per_pack_cents, market_pack_cents}], pulls [{name, rarity, set_code, qty,
   market_cents}]}}. `PUT /api/surprise` with any of the set's keys saves it (setting `surprise`) and answers the
   same view; a refused save changes nothing. Adding to a set does not change batches or Pulls.
+- `calc.surprise_mix(price_cents, top, filler, fees, settings, top_qty=1)` -> {possible, price_cents, net_cents,
+  filler_margin_cents, min_price_cents, top, filler, top_qty, options [{goal_bps (0, 1500, 3000, 5000 + your goal),
+  fillers | None, pulls, odds, cost_cents, profit_cents, profit_bps, pulls_to_cover, items}], text}: the fewest
+  fillers per big item whose exact sold-out profit reaches each goal. `POST /api/surprise/suggest` {price_cents,
+  top, top_qty, fillers [1-20]} -> {rows (one per filler, fewest pulls for your goal first), target_bps}. Sources'
+  batches also carry packs_per_box, cost_per_box_cents, market_box_cents.
 
 ## Added 2026-12-03 (late): format finder, price history, Hold or sell
 - `POST /api/find` {batch_id} -> calc.find_formats (the owner's other batches with packs left go in for mixed lots;

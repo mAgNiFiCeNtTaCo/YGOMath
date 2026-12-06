@@ -3203,6 +3203,89 @@ def surprise_set(items, fees, price_cents=None, settings=None, runs=SURPRISE_RUN
     return out
 
 
+SURPRISE_MIX_GOALS = (0, 1500, 3000, 5000)       # profit levels the builder works a rate out for
+
+
+def surprise_mix(price_cents, top, filler, fees, settings=None, top_qty=1):
+    """How many fillers (packs) a Surprise Set needs per big item (a box) so that, sold out at price_cents a pull, it
+    breaks even or reaches a profit level. price_cents is the price every pull sells for; with an auction it is the
+    starting price, so the result is the worst sold-out case (bids above it are extra).
+
+    top / filler: {"name", "paid_cents", "market_cents" (optional)}. Every filler pull has to leave something after
+    its own cost, or no number of fillers can ever pay for the big item: then `possible` is False and
+    `min_price_cents` is the lowest price at which a filler pull pays for itself.
+    -> {"possible", "price_cents", "net_cents", "filler_margin_cents", "min_price_cents", "options": [{"goal_bps",
+    "fillers", "pulls", "odds" (pulls per big item), "cost_cents", "profit_cents", "profit_bps", "pulls_to_cover",
+    "items"}], "text"}."""
+    f = _fees(fees)
+    s = surprise_settings(settings)
+    price = _cents(price_cents, "Starting price", "price_cents", minimum=1)
+    t = _count(top_qty, "How many big items", "top_qty", minimum=1, maximum=50)
+    tp, fl = surprise_items([dict(top, qty=1), dict(filler, qty=1)])
+    per_buyer = s["pulls_per_buyer"]
+    rc = lambda x: int(math.floor(x + 0.5))  # noqa: E731
+    net = price - _avg_order_fees(price, f, per_buyer) - (f.seller_shipping_cents + f.supplies_cents) / per_buyer
+    margin = net - fl["paid_cents"]
+
+    def fits(price_try):
+        return (price_try - _avg_order_fees(price_try, f, per_buyer)
+                - (f.seller_shipping_cents + f.supplies_cents) / per_buyer) > fl["paid_cents"]
+    lo, hi = 1, max(100, price)
+    while not fits(hi) and hi < MAX_CENTS:
+        hi *= 2
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        lo, hi = (lo, mid) if fits(mid) else (mid, hi)
+    min_price = hi if fits(hi) else None
+    out = {"price_cents": price, "net_cents": rc(net), "filler_margin_cents": rc(margin), "min_price_cents": min_price,
+           "top": tp, "filler": fl, "top_qty": t, "options": [], "possible": margin > 0}
+    if margin <= 0:
+        out["text"] = (f"At {fmt_money(price)} a pull you keep {fmt_money(rc(net))} after Whatnot's fees, and a "
+                       f"{fl['name']} cost you {fmt_money(fl['paid_cents'])}: every filler pull loses money, so no "
+                       f"number of them can pay for the {tp['name']}. "
+                       + (f"Start at {fmt_money(min_price)} or more, or use a cheaper filler." if min_price else
+                          "Use a cheaper filler."))
+        return out
+    goals = sorted(set(SURPRISE_MIX_GOALS) | {s["target_bps"]})
+    for g in goals:
+        k = 1 + g / 10000
+        den = net - fl["paid_cents"] * k
+        if den <= 0:
+            out["options"].append({"goal_bps": g, "fillers": None})
+            continue
+        n = max(1, int(math.ceil(t * (tp["paid_cents"] * k - net) / den)))
+        opt = None
+        while n + t <= SURPRISE_MAX_PULLS:           # the exact, rounded sold-out profit has the last word
+            cost = n * fl["paid_cents"] + t * tp["paid_cents"]
+            profit = rc((n + t) * net) - cost
+            if profit >= rc(cost * g / 10000):
+                opt = {"goal_bps": g, "fillers": n, "pulls": n + t, "odds": _r((n + t) / t, 1), "cost_cents": cost,
+                       "profit_cents": profit,
+                       "profit_bps": int(math.floor(10000 * profit / cost + 0.5)) if cost else None,
+                       "pulls_to_cover": min(n + t, int(math.ceil(cost / net))),
+                       "items": [dict(tp, qty=t), dict(fl, qty=n)]}
+                break
+            n += 1
+        out["options"].append(opt or {"goal_bps": g, "fillers": None})
+    be = next((o for o in out["options"] if o["goal_bps"] == 0 and o.get("fillers")), None)
+    want = next((o for o in out["options"] if o["goal_bps"] == s["target_bps"] and o.get("fillers")), None)
+    words = lambda o: f"{o['fillers']:,} {fl['name']} to {t} {tp['name']}"  # noqa: E731
+    if be is None:
+        out["possible"] = False
+        out["text"] = f"A set of {SURPRISE_MAX_PULLS:,} pulls is not enough at {fmt_money(price)}. Raise the price."
+    else:
+        out["text"] = (f"At {fmt_money(price)} a pull, {words(be)} breaks even sold out"
+                       + (f"; {words(want)} makes {fmt_money(want['profit_cents'])} "
+                          f"({_fmt_whole_pct(want['profit_bps'])} of cost)." if want and want is not be else ".")
+                       + f" Each {fl['name']} pull leaves {fmt_money(rc(margin))} towards the {tp['name']}. "
+                       "Sold out it is exact; the risk is the big item leaving early in a set that doesn't sell out.")
+    return out
+
+
+def _fmt_whole_pct(bps):
+    return f"{int(math.floor(bps / 100 + 0.5))}%"
+
+
 # --------------------------------------------------------------------------- live + history
 
 def live_summary(events, fees, cost_per_pack_cents, prediction=None):

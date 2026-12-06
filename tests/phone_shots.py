@@ -234,12 +234,23 @@ def main():
         assert st == 200, sv
         go(BASE + "/#surprise", 2.5)
         n_before = sv["result"]["pulls"]
-        js("(function(){var c=document.querySelector('#tab-surprise .sset-add'); c.querySelectorAll('.bulkrow button')[0].click();})()")
+        js("(function(){[...document.querySelectorAll('#tab-surprise button')].filter(function(x){return x.textContent==='Add packs';})[0].click();})()")
         time.sleep(1.5)
         st, sv = call("GET", "/api/surprise")
         assert sv["result"]["pulls"] == n_before + 1, (n_before, sv["result"]["pulls"])
         print("Add packs button works")
         shot("surprise", full=True)
+        js("(function(){var b=[...document.querySelectorAll('#tab-surprise button')].filter(function(x){return x.textContent==='Work out the rate';})[0]; b.click();})()")
+        time.sleep(1.5)
+        n_use = js("[...document.querySelectorAll('#tab-surprise button')].filter(function(x){return x.textContent==='Use this';}).length")
+        assert n_use and n_use >= 2, n_use
+        js("(function(){var h=[...document.querySelectorAll('#tab-surprise h3')].filter(function(x){return x.textContent.indexOf('Build it')===0;})[0]; h.scrollIntoView();})()")
+        shot("surprise-build", full=True)
+        js("window.confirm=function(){return true;}; [...document.querySelectorAll('#tab-surprise button')].filter(function(x){return x.textContent==='Use this';})[0].click()")
+        time.sleep(1.5)
+        st, sv = call("GET", "/api/surprise")
+        assert sv["set"]["price_cents"] == 500 and len(sv["set"]["items"]) == 2 and sv["result"]["sold_out"]["profit_cents"] >= 0, sv["set"]
+        print("Builder works:", [(x["qty"], x["name"]) for x in sv["set"]["items"]], sv["result"]["sold_out"]["profit_cents"])
         go(BASE + "/#compare", 1)
         js("[...document.querySelectorAll('button')].find(b => /compare/i.test(b.textContent))?.click()")
         time.sleep(5)

@@ -2261,6 +2261,7 @@
       clear(box);
       var v = surpriseState.view, st = v.set, r = v.result;
       if (r.pulls) box.appendChild(priceCard(st, r));
+      box.appendChild(builderCard(v));
       box.appendChild(addCard(v));
       if (r.pulls) {
         box.appendChild(itemsCard(st, r));
@@ -2306,6 +2307,80 @@
         } })));
       c.appendChild(e);
       c.appendChild(el('p', { class: 'help', text: 'Leave your price empty to get the suggested one. Pulls per buyer: someone who takes several pays shipping once, so Whatnot\'s cut per pull is a little lower.' }));
+      return c;
+    }
+
+    function builderCard(v) {
+      var bs = v.sources.batches || [], goalPct = Math.round(v.result.settings.target_bps / 100);
+      var c = el('div', { class: 'card pulls-add sset-add' }, el('h3', { text: 'Build it from a starting price' }));
+      c.appendChild(el('p', { class: 'help', text: 'Say what a pull starts at, the big item and what the other pulls are. YGOMath works out how many of the others it takes per big item, like 30 packs to 1 box.' }));
+      var price = numIn('num-m', 'Starting price per pull', store('surprise.start') || '5.00', 'decimal', '5.00');
+      var top = el('select', { 'aria-label': 'The big item' }), fil = el('select', { 'aria-label': 'The other pulls' });
+      bs.forEach(function (b) { top.appendChild(el('option', { value: String(b.id), text: b.name + ' box (' + num(b.packs_per_box) + ' packs, cost you ' + money(b.cost_per_box_cents) + ')' })); });
+      top.appendChild(el('option', { value: 'other', text: 'Something else' }));
+      if (bs.length > 1) fil.appendChild(el('option', { value: 'all', text: 'Compare the packs of all my batches' }));
+      bs.forEach(function (b) { fil.appendChild(el('option', { value: String(b.id), text: b.name + ' pack (cost you ' + money(b.cost_per_pack_cents) + ')' })); });
+      fil.appendChild(el('option', { value: 'other', text: 'Something else' }));
+      var tn = el('input', { type: 'text', placeholder: 'Big item, like a sealed tin', 'aria-label': 'Big item name' }), tc = numIn('num-m', 'What the big item cost you', '', 'decimal', '0.00');
+      var fn = el('input', { type: 'text', placeholder: 'Other pulls, like a holo card', 'aria-label': 'Other pulls name' }), fc = numIn('num-m', 'What one of them cost you', '', 'decimal', '0.00');
+      var tq = numIn('num-s', 'How many big items', '1', 'numeric');
+      var topOther = el('div', {}, tn, el('div', { class: 'bulkrow' }, inl('Cost you $', tc)));
+      var filOther = el('div', {}, fn, el('div', { class: 'bulkrow' }, inl('Cost you each $', fc)));
+      function show() { topOther.hidden = top.value !== 'other'; filOther.hidden = fil.value !== 'other'; }
+      top.onchange = fil.onchange = show;
+      var out = el('div'), e = el('p', { class: 'err', role: 'alert' });
+      function batch(id) { return bs.filter(function (b) { return String(b.id) === id; })[0]; }
+      function typed(nameEl, costEl, what) {
+        var m = parseMoney(costEl.value);
+        if (!nameEl.value.trim()) { e.textContent = 'Give ' + what + ' a name.'; return null; }
+        if (!costEl.value.trim() || m.msg) { e.textContent = 'Type what ' + what + ' cost you, like 2.50.'; return null; }
+        return { name: nameEl.value.trim(), paid_cents: m.value, market_cents: null };
+      }
+      function packOf(b) { return { name: b.name + ' pack', paid_cents: b.cost_per_pack_cents, market_cents: isNum(b.market_pack_cents) ? b.market_pack_cents : null }; }
+      c.appendChild(el('div', { class: 'bulkrow' }, inl('A pull starts at $', price), inl('Big items', tq)));
+      c.appendChild(el('span', { class: 'label', text: 'The big item' }));
+      c.appendChild(top); c.appendChild(topOther);
+      c.appendChild(el('span', { class: 'label', text: 'The other pulls' }));
+      c.appendChild(fil); c.appendChild(filOther);
+      c.appendChild(el('button', { class: 'btn primary', type: 'button', text: 'Work out the rate', onclick: function () {
+        e.textContent = '';
+        var pm = parseMoney(price.value), q = parseWhole(tq.value), t, fs;
+        if (!price.value.trim() || pm.msg || !(pm.value >= 1)) { e.textContent = 'Type the starting price, like 5.00.'; return; }
+        if (q.msg || !(q.value >= 1) || q.value > 50) { e.textContent = 'Big items: 1 to 50.'; return; }
+        if (top.value === 'other') t = typed(tn, tc, 'the big item');
+        else { var tb = batch(top.value); t = { name: tb.name + ' box', paid_cents: tb.cost_per_box_cents, market_cents: isNum(tb.market_box_cents) ? tb.market_box_cents : null }; }
+        if (!t) return;
+        if (fil.value === 'other') { var one = typed(fn, fc, 'the other pulls'); if (!one) return; fs = [one]; }
+        else if (fil.value === 'all') fs = bs.map(packOf);
+        else fs = [packOf(batch(fil.value))];
+        store('surprise.start', price.value.trim());
+        api('POST', '/api/surprise/suggest', { price_cents: pm.value, top: t, top_qty: q.value, fillers: fs }).then(function (res) { showRates(res, pm.value); }, function (err2) { e.textContent = errText(err2); });
+      } }));
+      c.appendChild(e);
+      c.appendChild(out);
+      show();
+      function showRates(res, startCents) {
+        clear(out);
+        (res.rows || []).forEach(function (row, i) {
+          out.appendChild(el('h4', { text: (res.rows.length > 1 ? (i + 1) + '. ' : '') + row.filler.name }));
+          out.appendChild(el('p', { class: row.possible ? 'sset-text' : 'warn-line', text: row.text }));
+          (row.options || []).forEach(function (o) {
+            var label = o.goal_bps === 0 ? 'Break even' : Math.round(o.goal_bps / 100) + '% profit' + (o.goal_bps === res.target_bps ? ' (your goal)' : '');
+            if (!o.fillers) { if (row.possible) out.appendChild(el('p', { class: 'help', text: label + ': not reachable at this price with this filler.' })); return; }
+            out.appendChild(el('div', { class: 'pull-row' },
+              el('div', { class: 'who' },
+                el('span', { class: 'nm', text: label + ': ' + num(o.fillers) + ' to ' + row.top_qty }),
+                el('span', { class: 'meta', text: num(o.pulls) + ' pulls, cost you ' + money(o.cost_cents) + ', paid for after ' + num(o.pulls_to_cover) + ' sell' }),
+                el('span', { class: 'meta', text: 'big item: ' + row.top_qty + ' in ' + num(o.pulls) + ' pulls' })),
+              el('button', { class: 'btn small', type: 'button', text: 'Use this', 'aria-label': 'Use ' + label + ' with ' + row.filler.name, onclick: function () {
+                if ((surpriseState.view.set.items || []).length && !window.confirm('Replace the set you have now with this one?')) return;
+                save({ items: o.items, price_cents: startCents }, function () { toast('Set built: ' + num(o.pulls) + ' pulls at ' + money(startCents) + '.'); window.scrollTo(0, 0); });
+              } }),
+              el('div', { class: 'val', text: signed(o.profit_cents) })));
+          });
+        });
+        out.appendChild(el('p', { class: 'help', text: 'Profit is for the set sold out at the starting price. Bids above the start are extra; pulls that don\'t sell are the risk. You can\'t tell buyers these odds as a floor, ceiling or average, and the big item can\'t be called a prize: list every item in the checklist instead.' }));
+      }
       return c;
     }
 
