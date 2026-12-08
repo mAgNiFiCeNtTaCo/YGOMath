@@ -3,6 +3,32 @@
  "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
  "runs": [
   {
+   "title": "Surprise tab (price a Surprise Set, build one from a starting price), download 1.3.0",
+   "date": "2026-12-08",
+   "summary": "One session added the Surprise tab: a price per pull from what the items cost, and a builder that works out the packs-per-box rate from a starting price; wheels stay greyed out; 289 tests; 1.3.0 zip built.",
+   "stages": [
+    {
+     "name": "Build",
+     "kind": "solo",
+     "sessions": [
+      {
+       "id": "478f7494",
+       "role": "Builder",
+       "start": "2026-12-05T17:30",
+       "end": "2026-12-08T02:30",
+       "did": "Surprise tab (calc.surprise_set), rate builder (calc.surprise_mix), case-as-box fix, 1.3.0 zip",
+       "outcome": "done",
+       "files": 12
+      }
+     ]
+    }
+   ],
+   "lessons": [
+    "The live check after the restart caught what the tests missed: a case batch was offered as one box at the whole case's cost.",
+    "A class used as a grid elsewhere (.range) put plain text in three columns: give new text its own class."
+   ]
+  },
+  {
    "title": "Pulls tab (ripped, sold, against cost), format finder, Hold or sell, download 1.2.0",
    "date": "2026-12-04",
    "summary": "One session added break how-tos, Sell sealed, Bundles / mixed lots, a format finder, Hold or sell from TCGCSV price history, and the Pulls tab with sold tracking and cost comparison; 277 tests; 1.2.0 zip built.",

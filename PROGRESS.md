@@ -4,7 +4,7 @@ Rip profit calculator for the owner's Yu-Gi-Oh! Whatnot streams: enter what the 
 see the expected profit after Whatnot's fees, its range, the chance of a loss and the break-even price; Live mode on
 the iPhone during a stream; History of real against predicted.
 
-## Where it stands (2026-12-04)
+## Where it stands (2026-12-08)
 - Built, tested and installed on the PC; a home-screen app on the iPhone. Desktop + Start menu "YGOMath" opens it in
   its own Edge app window; "Stop YGOMath" in the Start menu. PC http://127.0.0.1:5480/; phone
   https://taco.tail060b61.ts.net:5481/ through `tailscale serve` (set up 2026-12-03 with `tools\phone_setup.py`,
@@ -12,17 +12,50 @@ the iPhone during a stream; History of real against predicted.
 - Look: dark duel-arena theme (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
   booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
   real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
-- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.2.0 built 2026-12-04; 1.1.1 published).
-- Tests: 277 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
+- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.3.0 built 2026-12-08; 1.1.1 published).
+- Tests: 289 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
   pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
   attribute / type / archetype break, giveaways, rip and sell singles, sell sealed, bundles / mixed lots; pack
-  battles and hit-or-refund greyed out (Whatnot's rules). Compare finds formats that come close to break-even and
+  battles, hit-or-refund and wheel games greyed out (Whatnot's rules). Compare finds formats that come close to break-even and
   says Hold or sell from 35 monthly price archives (86 sets). Pulls tab: cards ripped, sold, and against cost.
+  Surprise tab: a price per pull for a Surprise Set from what its items cost, and a builder that works out the
+  rate (packs per box) from a starting price.
 - Sources: fees from Whatnot's help pages (read 2026-12-02), pull rates for 21 products, prices from TCGCSV and
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
+### 2026-12-08: Surprise tab (price a Surprise Set, build one from a starting price), download 1.3.0
+Work done 2026-12-05, saved 2026-12-08.
+- **Surprise tab** (d4d9b59; owner asked for a price for a surprise set or wheel game, broken down by what was
+  paid for what goes in): add packs from a batch, cards from Pulls or anything else with its cost;
+  `calc.surprise_set` gives the break-even price per pull, the price for the profit wanted (30% of cost to start,
+  not confirmed, the owner's to change) rounded up to a dollar, what each pull keeps after Whatnot's fees, each
+  item's chance and result, the sold-out profit (exact) and, when only a quarter / half / three quarters sell, the
+  range and chance of a loss (2,000 seeded shuffles). A card of market numbers is marked for the owner's eyes only,
+  and a checklist is written for the listing. Saved as setting `surprise`; batches and Pulls are not changed.
+- **Decided against: wheel games.** Whatnot's Gambling and Card Breaks policies ban wheels, physical or digital, so
+  the wheel is shown greyed out like pack battles. Surprise Sets are allowed (checklist, one listing per item, no
+  floor / ceiling / average talk, no "prize"). Not confirmed: whether Whatnot's own Surprise Sets picker is shown
+  as a wheel; the owner should read the Surprise Sets Policy before a show.
+- **Builder** (4bfa5e3; owner asked for it to suggest the rate from a starting price, like 30 packs to 1 box):
+  `calc.surprise_mix` + `POST /api/surprise/suggest`. Starting price, the big item, the other pulls (one batch's
+  packs, every batch compared, or something typed) -> how many of the others per big item to break even and for
+  15 / 30 / 50% profit; Use this builds that set. The exact rounded sold-out profit has the last word. When a
+  filler pull costs more than a pull keeps, it says so and gives the lowest start that works.
+- **Bug found on the live check** (af56d41): a batch entered as a case was offered as "the box" at the whole
+  case's cost. `_sealed_source` now offers one box of the set's size at its share of the cost.
+- Live check 2026-12-05 on the owner's four batches at a $5 start: three gave a rate, one can't work at $5 (its
+  packs cost more than a pull keeps) and showed the lowest start that does. The figures stay out of this public log.
+- "4 ultras per box" (owner, 2026-12-05): both sets already had Ultra Rare 4 per box; nothing to change.
+- Tests 277 -> 289 (test_surprise.py 12); phone shots `phone-surprise.png`, `phone-surprise-build.png`. Slop
+  checks: reports 2026-12-05-YGOMath, -2. Restarted three times on 2026-12-05 with the owner's OK each time.
+- Version 1.3.0: `dist/YGOMath-1.3.0.zip` (12.7 MB) built and tested unpacked (289 tests with the bundled Python,
+  launcher on a test port), SHA-256 35d1574ef274772e884d5b5258ced7d166feff59429d7dc4b6954e5aa274b575. Not
+  published (the owner's call).
+- Resources 2026-12-08 02:24 (YGOMath running, not on a stream): YGOMath 1 process, CPU 0%, RAM 22 MB, ports 5480
+  5481, disk 292 MB; whole PC CPU 10% of 32 threads, RAM 31.4 of 64 GB, GPU 25%.
+- Next: the owner tries a Surprise Set on a real show; publish 1.3.0 if wanted.
 ### 2026-12-04: Pulls tab (ripped, sold, against cost), format finder, Hold or sell, download 1.2.0
 - **Break how-to + Sell sealed + ideas when every format loses** (6934a5f, e0f0502, fc91a25): pack and type breaks
   show one slot's money and the steps (Card Breaks Policy points); new format Sell sealed (whole boxes at 90 / 100 /
