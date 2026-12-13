@@ -18,10 +18,13 @@ stream; History of real against predicted. The owner is not a programmer: explai
   `pullrates.py` + `pull_rates.json` (21 products), `defaults.json` (fees with source + date), `paths.py`,
   `history.py` (TCGCSV monthly price archives -> box price per set, for Hold or sell; the maths is `calc.learn_hold`
   / `calc.hold_advice`; the format finder is `calc.find_formats`).
-- `web/`: the page (vanilla JS, no libraries); `mock.js` = canned answers for `?mock=1`. Tabs: Inventory, Plan,
+- `web/`: the page (vanilla JS, no libraries); `mock.js` = canned answers for `?mock=1`. Screens: Home, Inventory, Plan,
   Compare, Live, Pulls (cards already ripped: `calc.pulls_value`, table `pulls`; sold cards `pull_sales`, schema 3;
   compared with what you paid: `calc.pulls_compare`), Surprise (price a Surprise Set from item costs:
-  `calc.surprise_set`, builder `calc.surprise_mix`, saved as setting `surprise`; wheels stay greyed out), History, Settings.
+  `calc.surprise_set`, builder `calc.surprise_mix`, saved as setting `surprise`; wheels stay greyed out), History, Settings, Help.
+  Millennium Vault navigation and the tour live in app.js. Theme variables in theme.css also style login and offline.
+  Bump the shell version in sw.js and match the versioned CSS/JS URLs there and in index.html on page changes.
+  Run unit, browser and portable tests separately because the test ports overlap.
 - `launch.pyw` (no-window start/stop), `tools/install.py` (shortcuts), `tools/phone_setup.py` (+ `.ps1`: one-time admin
   `tailscale serve --https=5481`; `--check`), `tools/make_icons.py` (drawn icons into web/, needs Pillow, dev only; `--art <jpg>` makes the owner's icons from card art into `data/brand/`, which the server serves instead), `tools/logo_art.py` + `tools/paint_logo.py` (logo candidates into gitignored `specs/logo/`), `tools/build_pull_rates.py` (research JSON -> `ygomath/pull_rates.json`), `tools/build_portable.py` (the download:
   `dist/YGOMath-<version>.zip` with python.org's signed embeddable Python; checks nothing personal is inside, then tests

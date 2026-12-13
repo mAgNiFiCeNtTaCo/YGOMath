@@ -3,9 +3,9 @@
    - Card art (/art/...) is kept once fetched: a picture's name never changes its content.
    - The API (/api/...) and the page itself always go to the PC: live numbers are never stored on the phone. */
 'use strict';
-var SHELL = 'ygomath-shell-v12';
+var SHELL = 'ygomath-shell-v13';
 var ART = 'ygomath-art-v1';
-var SHELL_FILES = ['/app.css', '/theme.css', '/app.js', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest'];
+var SHELL_FILES = ['/app.css', '/theme.css', '/app.js?v=13', '/app.css?v=13', '/theme.css?v=13', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(SHELL).then(function (c) {
@@ -22,12 +22,10 @@ self.addEventListener('activate', function (e) {
 });
 
 var OFFLINE = '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">' +
-  '<title>YGOMath</title><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;' +
-  'background:#07060e;color:#f4f4f6;font:17px/1.5 system-ui,-apple-system,sans-serif;text-align:center;padding:24px">' +
-  '<div><img src="/icon-180.png" width=96 height=96 alt="" style="border-radius:22px"><h1 style="font-size:22px">Can\'t reach YGOMath</h1>' +
-  '<p style="color:#b9b4cc">Check that YGOMath is running on the PC and that Tailscale is on, on both devices.</p>' +
-  '<p><a href="/" style="display:inline-block;padding:14px 26px;border-radius:12px;background:#e8ba4a;color:#1a1204;' +
-  'font-weight:700;text-decoration:none">Try again</a></p></div>';
+  '<title>YGOMath offline</title><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/theme.css">' +
+  '<body class="access"><div class="card"><img class="logo" src="/icon-180.png" width="96" height="96" alt="">' +
+  '<h1>Can’t reach YGOMath</h1><p>Check that YGOMath is running on the PC. On your phone, check that Tailscale is on for both devices.</p>' +
+  '<a href="/" class="btn primary big">Try again</a></div></body>';
 
 self.addEventListener('fetch', function (e) {
   var req = e.request;
@@ -49,7 +47,7 @@ self.addEventListener('fetch', function (e) {
     }));
     return;
   }
-  if (SHELL_FILES.indexOf(url.pathname) >= 0) {
+  if (SHELL_FILES.indexOf(url.pathname + url.search) >= 0) {
     e.respondWith(caches.open(SHELL).then(function (c) {
       return c.match(req).then(function (hit) {
         var fresh = fetch(req).then(function (res) { if (res.ok) c.put(req, res.clone()); return res; });

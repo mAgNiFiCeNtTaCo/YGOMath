@@ -5,7 +5,7 @@
   'use strict';
 
   var MOCK = /[?&]mock=1/.test(location.search);
-  var TABS = ['inventory', 'plan', 'compare', 'live', 'pulls', 'surprise', 'history', 'settings'];
+  var TABS = ['home', 'inventory', 'plan', 'compare', 'surprise', 'live', 'pulls', 'history', 'settings', 'help'];
   var S = {
     state: null, tab: null,
     plan: { batchId: null, formatId: null, form: null, result: null },
@@ -34,6 +34,7 @@
       else n.setAttribute(k, v === true ? '' : v);
     }
     for (i = 2; i < arguments.length; i++) add(n, arguments[i]);
+    if (tag === 'button' && props['aria-label'] && !props.title) n.title = props['aria-label'];
     return n;
   }
   function add(n, kid) {
@@ -192,7 +193,10 @@
       throw new ApiError('Can\'t reach YGOMath on the PC. Check that it is running and that this device is connected.', 0);
     });
   }
-  function errText(e) { return e && e.message ? clean(e.message) : 'Something went wrong. Nothing was changed.'; }
+  function errText(e) {
+    if (!e || !e.message || /Traceback|Error:|Exception:|<html/i.test(e.message)) return 'Something went wrong. Check your entries and try again.';
+    return clean(e.message);
+  }
 
   /* ---------- toast, sheet, tooltip ---------- */
   var toastTimer = null;
@@ -204,7 +208,12 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.hidden = true; }, bad ? 5000 : 2200);
   }
-  function closeSheet() { var w = $('#sheet'); w.hidden = true; clear(w); }
+  function closeSheet() { var w = $('#sheet');
+    if (w.hidden) return;
+    w.hidden = true;
+    clear(w);
+    Array.from(document.body.children).forEach(function (n) { n.inert = false; });
+    if (w.returnTo) w.returnTo.focus({ preventScroll: true }); }
   function openSheet(title, body, okLabel, onOk) {
     var w = clear($('#sheet')), err = el('p', { class: 'err', role: 'alert' });
     var ok = el('button', { class: 'btn primary big', type: 'button', text: okLabel, onclick: function () {
@@ -212,10 +221,13 @@
       var out = onOk(function (msg) { err.textContent = clean(msg); });
       if (out && out.then) { ok.disabled = true; out.then(closeSheet, function (e) { ok.disabled = false; err.textContent = errText(e); }); }
     } });
-    w.appendChild(el('div', { class: 'sheet', role: 'dialog', 'aria-label': title },
+    w.appendChild(el('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       el('h3', { text: title }), body, err,
       el('div', { class: 'row2' }, el('button', { class: 'btn big', type: 'button', text: 'Cancel', onclick: closeSheet }), ok)));
+    w.returnTo = document.activeElement;
     w.hidden = false;
+    Array.from(document.body.children).forEach(function (n) { if (n !== w && n.id !== 'toast') n.inert = true; });
+    $('input,button', w).focus();
     w.onclick = function (e) { if (e.target === w) closeSheet(); };
   }
   function showTip(text, x, y) {
@@ -235,8 +247,8 @@
     var err = el('p', { class: 'err', id: id + 'e', role: 'alert' });
     var wrap = el('div', { class: 'field', 'data-key': p.key });
     var f = { key: p.key, node: wrap, spec: p };
-    function fail(msg) { err.textContent = msg; wrap.classList.add('bad'); return { ok: false }; }
-    function good() { err.textContent = ''; wrap.classList.remove('bad'); }
+    function fail(msg) { err.textContent = msg; wrap.classList.add('bad'); if (f.input) f.input.setAttribute('aria-invalid', 'true'); return { ok: false }; }
+    function good() { err.textContent = ''; wrap.classList.remove('bad'); if (f.input) f.input.removeAttribute('aria-invalid'); }
     var help = p.help ? el('p', { class: 'help', text: p.help }) : null;
 
     if (type === 'bool') {
@@ -410,7 +422,7 @@
   function setByCode(code) { return sets().filter(function (s) { return s.code === code; })[0] || null; }
   function formatName(id) { var f = formatById(id); return f ? f.name : words(id || 'format'); }
   var rateCache = {};
-  function loadRates(code) {
+  function loadRates(code, onError) {
     if (!code) return Promise.resolve([]);
     if (rateCache[code]) return Promise.resolve(rateCache[code]);
     var s = setByCode(code);
@@ -419,7 +431,7 @@
       var list = (d && (d.rarities || (d.entry && d.entry.rarities))) || [];
       rateCache[code] = list;
       return list;
-    }, function () { return []; });
+    }, function (e) { if (onError) { onError(e); return null; } return []; });
   }
   function same(a, b, tol) { return (a == null && b == null) || (isNum(a) && isNum(b) && Math.abs(a - b) <= tol); }
   function rarityNames(list) { return list.map(function (r) { return r.rarity; }).filter(Boolean); }
@@ -574,14 +586,16 @@
     }
     var ex = r.expected || {}, sim = r.sim || {}, fees = ex.fees || {}, costs = ex.costs || {}, be = r.break_even || {};
     var runs = isNum(sim.runs) ? num(sim.runs) : '10,000';
-    if (r.summary) card.appendChild(el('p', { class: 'summary', text: r.summary }));
-    card.appendChild(heroes(r));
-    card.appendChild(el('div', { class: 'range' },
+    var forecast = el('div', { class: 'forecast' }), breakdown = el('div', { class: 'breakdown' });
+    add(card, [el('h3', { text: formatName(r.format) + ' estimate' }), el('div', { class: 'result-grid' }, forecast, breakdown)]);
+    if (r.summary) forecast.appendChild(el('p', { class: 'summary', text: r.summary }));
+    forecast.appendChild(heroes(r));
+    forecast.appendChild(el('div', { class: 'range' },
       el('div', {}, el('span', { class: 'k', text: 'Bad show' }), el('span', { class: 'v ' + profitClass(sim.p10_cents), text: money(sim.p10_cents) }), el('span', { class: 'h', text: '1 in 10 are worse' })),
       el('div', {}, el('span', { class: 'k', text: 'Typical show' }), el('span', { class: 'v ' + profitClass(sim.p50_cents), text: money(sim.p50_cents) }), el('span', { class: 'h', text: 'half are better' })),
       el('div', {}, el('span', { class: 'k', text: 'Good show' }), el('span', { class: 'v ' + profitClass(sim.p90_cents), text: money(sim.p90_cents) }), el('span', { class: 'h', text: '1 in 10 are better' }))));
-    card.appendChild(el('h4', { text: 'How profit is spread' }));
-    card.appendChild(histogram(sim));
+    forecast.appendChild(el('h4', { text: 'How profit is spread' }));
+    forecast.appendChild(histogram(sim));
 
     var t = el('table', { class: 'tbl money' }), tb = el('tbody');
     t.appendChild(tb);
@@ -598,11 +612,13 @@
     tb.appendChild(tr('Net profit', profitWords(ex.net_profit_cents), 'head total'));
     tb.appendChild(tr('Profit per pack' + (isNum(ex.packs_used) ? ' (' + num(ex.packs_used) + ' packs used)' : ''), money(ex.profit_per_pack_cents)));
     tb.appendChild(tr('Margin (profit as a share of sales)', pct(ex.margin_bps)));
-    tb.appendChild(beRow(be));
-    card.appendChild(el('h4', { text: 'Where the money goes (average show)' }));
-    card.appendChild(t);
-    if (be.note) card.appendChild(el('p', { class: 'help', text: 'Break-even: ' + be.note }));
-    if (isNum(ex.kept_value_cents) && ex.kept_value_cents !== 0) card.appendChild(el('p', { class: 'help', text: 'Cards you keep are counted at ' + money(ex.kept_value_cents) + '.' }));
+    var breakEven = beRow(be);
+    breakEven.classList.add('break-even');
+    tb.appendChild(breakEven);
+    breakdown.appendChild(el('h4', { text: 'Where the money goes (average show)' }));
+    breakdown.appendChild(t);
+    if (be.note) breakdown.appendChild(el('p', { class: 'help', text: 'Break-even: ' + be.note }));
+    if (isNum(ex.kept_value_cents) && ex.kept_value_cents !== 0) breakdown.appendChild(el('p', { class: 'help', text: 'Cards you keep are counted at ' + money(ex.kept_value_cents) + '.' }));
 
     var warns = Array.isArray(r.warnings) ? r.warnings.filter(Boolean) : [];
     if (warns.length) {
@@ -677,21 +693,21 @@
   // A product banner: the set's booster picture behind its chase cards. Fills itself in when the art arrives.
   function artHead(code) {
     var head = el('div', { class: 'art-head' });
-    head.hidden = true;
+    head.appendChild(icon('inventory'));
     loadArt(code, function (st) {
       if (!st) return;
       var img = safeArt(st.set_image);
       if (img) head.style.backgroundImage = 'url("' + img + '")';
       clear(head);
       if (artCards(st).length) head.appendChild(chaseStrip(st));
-      head.hidden = !img && !artCards(st).length;
+      if (!img && !artCards(st).length) head.appendChild(icon('inventory'));
     });
     return head;
   }
   // The hit burst on the Live screen: a chase card of that rarity (or any) flips in and fades. Never blocks a tap.
   function hitFx(rarity, code) {
     var fx = $('#fx');
-    if (!fx) return;
+    if (!fx || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     var st = code && ART[code] ? ART[code].st : null, all = artCards(st);
     var same = all.filter(function (c) { return rarityClass(c.rarity) && rarityClass(c.rarity) === rarityClass(rarity); });
     var pool = same.length ? same : all, c = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
@@ -707,9 +723,307 @@
     try { if (navigator.vibrate) navigator.vibrate(40); } catch (e) { /* not on iPhone */ }
   }
 
+  /* Navigation and quick jump use the same destinations on both devices. */
+  var pages = {
+    home: ['Home', 'M3 10 12 3 21 10V21H15V14H9V21H3Z'],
+    inventory: ['Inventory', 'M3 7 12 3 21 7V17L12 21 3 17Z M3 7 12 11 21 7 M12 11V21 M7.5 5 16.5 9'],
+    plan: ['Plan a rip', 'M5 3H19V21H5Z M9 8H15 M9 12H15 M9 16H12'],
+    compare: ['Compare', 'M3 21H21 M5 17V10H8V17 M11 17V4H14V17 M17 17V8H20V17'],
+    surprise: ['Surprise Sets', 'M3 10H21V6H3Z M5 10V21H19V10 M12 6V21 M12 6C4 7 5 0 9 2Q11 3 12 6C20 7 19 0 15 2Q13 3 12 6'],
+    live: ['Live show', 'M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M7 7Q2 12 7 17 M17 7Q22 12 17 17 M4 4Q-3 12 4 20 M20 4Q27 12 20 20'],
+    pulls: ['Pulls', 'M8 3H21V19H8Z M4 6V22H17 M14.5 6 16 9.5 19 11 16 12.5 14.5 16 13 12.5 10 11 13 9.5Z'],
+    history: ['History', 'M3 11A9 9 0 1 1 4.5 17 M3 5V11H9 M12 7V12L16 14'],
+    settings: ['Settings', 'M3 6H7M11 6H21 M3 12H14M18 12H21 M3 18H7M11 18H21 M7 4H11V8H7Z M14 10H18V14H14Z M7 16H11V20H7Z'],
+    help: ['Help', 'M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M9 9a3 3 0 1 1 4 2.8Q12 12 12 14 M12 17V17.3']
+  };
+  var symbols = {
+    more: 'M3 6H21 M3 12H21 M3 18H21', plus: 'M4 12H20 M12 4V20',
+    arrow: 'M4 12H20 M13 5 20 12 13 19', close: 'M6 6 18 18 M6 18 18 6',
+    search: 'M3 10a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M15 15 21 21',
+    seal: 'M1 4H23L12 22Z M4 6H20L12 18Z M6 10Q12 4 18 10Q12 16 6 10Z M10 10a2 2 0 1 0 4 0a2 2 0 1 0-4 0'
+  };
+  function icon(name) {
+    return svg('svg', { viewBox: '0 0 24 24', class: 'glyph', 'aria-hidden': 'true' },
+      svg('path', { d: symbols[name] || pages[name][1] }));
+  }
+  function action(label, name, fn, cls) {
+    return el('button', { type: 'button', class: cls || 'btn', onclick: fn }, name && icon(name), el('span', { text: label }));
+  }
+  function to(tab, label, cls) {
+    return el('a', { href: '#' + tab, class: cls || 'btn' }, icon(tab), el('span', { text: label || pages[tab][0] }));
+  }
+  function focusOn(node) {
+    if (!node) return;
+    var section = node.closest('details');
+    if (section) section.open = true;
+    if (node.tabIndex < 0) node.tabIndex = -1;
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: 'start' });
+  }
+  // Some jump targets, such as a past show, arrive after the screen opens.
+  var destination = null;
+  function jumpTo(tab, selector) {
+    destination = selector ? { tab: tab, selector: selector } : null;
+    go(tab);
+  }
+  function reach(tab) {
+    var dest = destination;
+    destination = null;
+    if (!dest || dest.tab !== tab) return;
+    var panel = $('#tab-' + tab);
+    function find() {
+      if (S.tab !== tab) return true;
+      var node = $(dest.selector, panel);
+      if (!node) return false;
+      if (node.matches('button.fmt')) { node.click(); return true; }
+      if (dest.selector === '#add-batch') node.click();
+      focusOn(dest.selector === '#add-batch' ? $('#bset') : node);
+      return true;
+    }
+    if (find()) return;
+    var observer = new MutationObserver(function () { if (find()) observer.disconnect(); });
+    observer.observe(panel, { childList: true, subtree: true });
+    setTimeout(function () { observer.disconnect(); }, 5000);
+  }
+  function planBatch(b) {
+    S.plan.batchId = b.id;
+    store('plan.batch', b.id);
+    go('plan');
+  }
+  var tools = [
+    ['Add a batch', 'inventory', '#add-batch'], ['Find a format', 'compare', '#tab-compare > .suggest'],
+    ['Hold or sell?', 'compare', '.hold'], ['Update prices', 'settings', '#price-set'],
+    ['Type a price yourself', 'settings', '#market summary'], ['Compare pulls with cost', 'pulls', '.totals'],
+    ['Add bulk or a custom card', 'pulls', '.pulls-add summary'], ['Sold cards', 'pulls', '.sold-list'],
+    ['How the total is worked out', 'pulls', '.holdings details.more summary'],
+    ['Pull rates', 'settings', '#odds'], ['Phone setup', 'settings', '#phone-setup'],
+    ['Whatnot fees', 'settings', '#fees'], ['Find a card', 'pulls', '.pulls-add'],
+    ['Add to a Surprise Set', 'surprise', '#set-add'], ['Build from a starting price', 'surprise', '#set-build'],
+    ['Session details and CSV', 'history'], ['Giveaways and refunds', 'live']
+  ];
+  function dialog(title, done) {
+    var d = $('#palette');
+    clear(d);
+    var x = el('button', { type: 'button', title: 'Close', 'aria-label': 'Close', class: 'dismiss', onclick: function () { d.close(); } }, icon('close'));
+    add(d, el('div', { class: 'dialog-head' }, el('h2', { id: 'palette-title', text: title }), x));
+    d.onclose = done || null;
+    d.onclick = function (e) {
+      var r = d.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+        if (e.target === d) d.close();
+      }
+    };
+    d.onkeydown = null;
+    return d;
+  }
+  function openJump(menu) {
+    var d = dialog(menu ? 'All screens' : 'Find a tool or batch');
+    var input = el('input', { type: 'search', placeholder: 'Search screens, tools and batches', 'aria-label': 'Search' });
+    var list = el('div', { class: 'jump-list' });
+    function draw() {
+      clear(list);
+      var term = input.value.trim().toLowerCase();
+      function item(name, tab, fn, note) {
+        if ((name + ' ' + pages[tab][0] + ' ' + (note || '')).toLowerCase().indexOf(term) < 0) return;
+        var row = action(name, tab, function () { d.close(); fn(); }, 'jump-row');
+        if (note) add(row, el('small', { text: note }));
+        list.appendChild(row);
+      }
+      TABS.forEach(function (key) { item(pages[key][0], key, function () { go(key); }); });
+      tools.forEach(function (t) { item(t[0], t[1], function () { jumpTo(t[1], t[2]); }, pages[t[1]][0]); });
+      formats().filter(function (f) { return f.allowed !== false; }).forEach(function (f, i) {
+        item(f.name, 'plan', function () { jumpTo('plan', 'button.fmt:nth-child(' + (i + 1) + ')'); }, 'Plan a rip');
+      });
+      batches().forEach(function (b) { item(b.name, 'inventory', function () { planBatch(b); }, (b.set_code || '') + ' · Plan'); });
+      if (!list.children.length) add(list, el('p', { class: 'muted pad', text: 'No matches. Try a set code or a shorter name.' }));
+    }
+    add(d, [input, list]);
+    input.oninput = draw;
+    d.onkeydown = function (e) {
+      var rows = Array.from(list.children), at = rows.indexOf(document.activeElement);
+      if (e.key === 'Enter' && e.target === input && $('button', list)) { e.preventDefault(); $('button', list).click(); }
+      if (/^Arrow(Up|Down)$/.test(e.key)) {
+        e.preventDefault();
+        (rows[at + (e.key === 'ArrowDown' ? 1 : -1)] || input).focus();
+      }
+    };
+    draw();
+    d.showModal();
+    if (!menu) input.focus();
+  }
+  function setupNav() {
+    var nav = $('#tabs'), phone = { home: 'Home', plan: 'Plan', live: 'Live', pulls: 'Pulls' };
+    var groups = { inventory: 'Prepare', live: 'On stream', history: 'Review' };
+    TABS.forEach(function (name) {
+      if (groups[name]) add(nav, el('small', { text: groups[name] }));
+      var a = to(name, null, phone[name] ? 'dock' : 'wide');
+      a.dataset.tab = name;
+      if (phone[name]) add(a, el('span', { class: 'short', text: phone[name] }));
+      nav.appendChild(a);
+    });
+    add(nav, action('More', 'more', function () { openJump(true); }, 'more-nav'));
+    $('.seal').appendChild(icon('seal'));
+    $('#jump').prepend(icon('search'));
+    $('#jump').onclick = function () { openJump(false); };
+    $('#guide').prepend(icon('help'));
+    $('.skip').onclick = function (e) { e.preventDefault(); $('#main').focus(); };
+    document.addEventListener('keydown', function (e) {
+      if (e.defaultPrevented || e.isComposing || e.repeat || !$('#sheet').hidden || $('#palette').open) return;
+      var editing = e.target.matches('input,select,textarea,[contenteditable]');
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openJump(false); }
+      else if (e.ctrlKey && e.key === 'Enter' && S.tab === 'plan' && $('#calculate')) { e.preventDefault(); $('#calculate').click(); }
+      else if (!editing && e.altKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); go(TABS[+e.key - 1]); }
+      else if (!editing && e.key === '?') { e.preventDefault(); go('help'); }
+    });
+    function pauseEffects() { document.body.classList.toggle('paused', document.hidden); }
+    pauseEffects();
+    document.addEventListener('visibilitychange', pauseEffects);
+    document.addEventListener('error', function (e) {
+      if (!(e.target instanceof HTMLImageElement)) return;
+      e.target.classList.add('missing-art');
+      var foil = e.target.closest('.foil');
+      if (foil) foil.replaceChildren(icon('seal'));
+      var thumb = e.target.closest('.thumb');
+      if (thumb) thumb.replaceChildren(icon('inventory'));
+    }, true);
+  }
+
+  var steps = [
+    ['Record your purchase', 'Add the boxes, packs or tins in Inventory. Include tax and shipping so you can see what each pack cost.'],
+    ['Check the risk', 'Choose a batch and a format in Plan a rip. Press Work it out to see your expected profit, break-even price and chance of a loss. Compare shows other ways to sell the same batch.'],
+    ['Track your show', 'Start a session from a plan. In Live, log each sale and hit as it happens. Undo reverses the last entry. End the session to review your results in History.']
+  ];
+  function tour() {
+    var d = dialog('Welcome to YGOMath', function () { store('tourSeen', true); });
+    var panel = el('div', { class: 'tour', 'aria-live': 'polite' });
+    function page(i) {
+      clear(panel);
+      add(panel, [icon(['inventory', 'plan', 'live'][i]), el('small', { class: 'eyebrow', text: 'Step ' + (i + 1) + ' of 3' }),
+        el('h3', { text: steps[i][0] }), el('p', { text: steps[i][1] }),
+        el('div', { class: 'row' }, action('Skip tour', null, function () { d.close(); }),
+          i > 0 ? action('Back', null, function () { page(i - 1); }) : null,
+          action(i === 2 ? 'Done' : 'Next', null, function () { if (i === 2) d.close(); else page(i + 1); }, 'btn primary'))]);
+      if (d.open) $('.primary', panel).focus();
+    }
+    add(d, panel); page(0); d.showModal();
+  }
+  function renderHelp() {
+    var root = clear($('#tab-help'));
+    add(root, [el('h2', { text: 'Help' }), el('p', { class: 'lead', text: 'Plan a Yu-Gi-Oh! sale and see what you could keep after Whatnot fees.' }),
+      action('Take the tour', 'help', tour, 'btn primary')]);
+    var guide = el('div', { class: 'grid' });
+    steps.forEach(function (s, i) {
+      add(guide, el('div', { class: 'card' }, el('h3', { text: s[0] }), el('p', { text: s[1] }), to(['inventory', 'plan', 'live'][i])));
+    });
+    var shortcuts = el('div', { class: 'card' }, el('h3', { text: 'Keyboard shortcuts' }));
+    [['Ctrl + K','Find a tool or batch'], ['Ctrl + Enter','Work out a plan'], ['?','Open Help'], ['Esc','Close a dialog']]
+      .concat(TABS.slice(0,9).map(function (t,i) { return ['Alt + ' + (i+1), pages[t][0]]; }))
+      .forEach(function (pair) { add(shortcuts, el('div', { class: 'key-row' }, pair[1], el('kbd', { text: pair[0] }))); });
+    add(root, [guide, el('div', { class: 'help-grid' }, el('div', { class: 'card' },
+      el('h3', { text: 'Reading a result' }),
+      el('p', { text: 'Expected profit is the average after fees and costs. A real show can lose money even when the average is positive.' }),
+      el('p', { text: 'On Plan, the range covers the middle 80% of simulated shows. The chance of a loss is the share of shows that finished below zero.' }),
+      el('p', { text: 'Break-even is the price that covers costs on average. For singles it’s a share of market value.' }),
+      el('h3', { text: 'Using an iPhone' }), el('p', { text: 'On the PC, open Settings and find Phone. With Tailscale on, follow the setup steps there. Keep the PC running during the show.' }),
+      to('settings')), shortcuts)]);
+  }
+
+  /* Home uses only the existing inventory, artwork and show summaries. */
+  function stockMeter(b) {
+    return el('progress', { max: Math.max(1, b.packs), value: b.packs_left, 'aria-label': 'Packs remaining in ' + b.name });
+  }
+  function retry(box, error, fn) {
+    add(clear(box), [el('p', { class: 'err', role: 'alert', text: errText(error) }), action('Try again', null, fn, 'btn small')]);
+  }
+  function renderHome() {
+    var root = clear($('#tab-home')), stock = batches();
+    var feature = batchById(S.plan.batchId || store('plan.batch')) || stock[0];
+    var art = el('div', { class: 'vault-art', 'aria-hidden': 'true' }, el('div', { class: 'rings' }, icon('seal')));
+    var headline = el('h2', { text: stock.length ? 'Plan your next rip' : 'What did you buy?' });
+    var intro = el('p', { text: stock.length ? 'See what you could earn after Whatnot fees and how often a show could lose money.' : 'Add what you paid for your Yu-Gi-Oh! packs, boxes or tins. Then compare ways to sell them on Whatnot.' });
+    var buttons = el('div', { class: 'row' });
+    function addBatch() { jumpTo('inventory', '#add-batch'); }
+    add(buttons, stock.length ? [to('plan', 'Plan a rip', 'btn primary'), to('compare', 'Compare formats')] :
+      [action('Add your first batch', 'plus', addBatch, 'btn primary'), action('Take the tour', 'help', tour)]);
+    var label = el('div', { class: 'eyebrow' }, icon('seal'), 'Yu-Gi-Oh!  /  Whatnot');
+    var stage = el('div', { class: 'stage' }, art, el('div', { class: 'stage-text' }, label, headline, intro, buttons));
+    var shortcuts = el('div', { class: 'quick-grid' });
+    [['inventory','Add a batch','Record a purchase'], ['compare','Compare','Check profit and risk'],
+      ['pulls','Log pulls','Track cards and sales'], ['surprise','Surprise Sets','Set a price per pull']].forEach(function (t) {
+      var node = action(t[1], t[0], t[0] === 'inventory' ? addBatch : function () { go(t[0]); }, 'quick');
+      add($('span', node), el('small', { text: t[2] }));
+      add(node, icon('arrow')); add(shortcuts, node);
+    });
+    function group(name, tab) {
+      return el('div', { class: 'card home-list' }, el('div', { class: 'list-title' }, el('h3', { text: name }), el('a', { href: '#' + tab }, 'View all', icon('arrow'))));
+    }
+    var items = group('Inventory', 'inventory'), shows = group('Recent shows', 'history');
+    var log = el('div', { class: 'loading', text: 'Checking for open shows…' });
+    add(shows, log);
+    stock.slice(0, 4).forEach(function (b) {
+      var pic = el('div', { class: 'thumb' }, icon('inventory'));
+      loadArt(b.set_code, function (st) {
+        var img = safeArt(st && st.set_image) || (artCards(st)[0] || {}).img;
+        if (img) add(clear(pic), el('img', { src: img, alt: '' }));
+      });
+      add(items, el('button', { type: 'button', class: 'stock', title: 'Plan a rip with ' + b.name, onclick: function () { planBatch(b); } },
+        pic, el('span', {}, el('b', { text: b.name }), el('small', { text: num(b.packs_left) + ' of ' + num(b.packs) + ' packs left' }), stockMeter(b)),
+        el('span', {}, el('b', { text: money(b.cost_per_pack_cents) }), el('small', { text: 'per pack' }))));
+    });
+    if (!stock.length) add(items, el('p', { class: 'muted', text: 'Add a batch to track pack costs and remaining stock.' }));
+    add(root, [stage, shortcuts, el('div', { class: 'home-grid' }, items, shows),
+      el('h3', { text: 'More tools' }), el('div', { class: 'tools' }, TABS.slice(1).map(function (key) { return to(key); }))]);
+    if (stock.some(function (b) { return !b.set_code; })) add(root, el('p', { class: 'help' }, 'Batches without a set code have no market prices or pull rates. ', el('a', { href: '#inventory', text: 'Review inventory' })));
+    function showcase(batch) {
+      if ($('.fan', art)) $('.fan', art).remove();
+      art.dataset.code = batch && batch.set_code || '';
+      loadArt(art.dataset.code, function (st) {
+        if (!batch || art.dataset.code !== batch.set_code || !artCards(st).length) return;
+        var fan = el('div', { class: 'fan' });
+        artCards(st).slice(0, 3).forEach(function (c) {
+          add(fan, el('div', { class: 'foil' }, el('img', { src: c.img, alt: '' }), el('span', { text: shortRarity(c.rarity) || batch.set_code })));
+        });
+        if ($('.fan', art)) $('.fan', art).remove();
+        add(art, fan);
+      });
+    }
+    showcase(feature);
+    listSessions().then(function (all) {
+      if (!root.contains(log)) return;
+      log.className = '';
+      clear(log);
+      all.sort(function (a, b) { return String(b.started).localeCompare(String(a.started)); });
+      var active = all.filter(function (s) { return !s.ended; });
+      function resume(s) {
+        S.live.id = s.id;
+        store('live.id', s.id);
+        go('live');
+      }
+      if (active.length) {
+        var current = active.find(function (s) { return s.id === (S.live.id || store('live.id')); }) || active[0];
+        label.textContent = '●  Show in progress';
+        label.classList.add('pos');
+        headline.textContent = current.batch_name;
+        intro.textContent = formatName(current.format) + ' · Started ' + when(current.started, true);
+        add(clear(buttons), [action('Resume live show', 'live', function () { resume(current); }, 'btn primary'), to('plan')]);
+        showcase(batchById(current.batch_id));
+      }
+      if (!all.length) add(log, el('p', { class: 'muted', text: 'Start a session from a plan to see how your sales compare with the estimate.' }));
+      all.slice(0,4).forEach(function (s) {
+        var row = el('button', { type: 'button', class: 'stock', onclick: function () {
+          if (!s.ended) resume(s);
+          else jumpTo('history', '[data-show="' + s.id + '"]');
+        } }, icon(s.ended ? 'history' : 'live'), el('span', {}, el('b', { text: s.batch_name }), el('small', { text: when(s.started) + ' · ' + formatName(s.format) })),
+        el('span', {}, el('b', { class: profitClass(s.real), text: money(s.real) }), el('small', { text: s.ended ? 'Final result' : 'Open show' })));
+        add(log, row);
+      });
+    }, function (e) { log.className = ''; retry(log, e, renderHome); });
+  }
+
   /* ---------- tabs ---------- */
   function showTab(name) {
-    if (TABS.indexOf(name) < 0) name = 'inventory';
+    if (!S.state) return;
+    if (TABS.indexOf(name) < 0) name = 'home';
     S.tab = name;
     hideTip();
     TABS.forEach(function (t) {
@@ -718,9 +1032,14 @@
       if (t === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
     document.body.setAttribute('data-tab', name);
+    document.title = pages[name][0] + ' · YGOMath';
+    $('.more-nav').classList.toggle('selected', !!$('.wide[aria-current]', $('#tabs')));
+    if ($('#palette').open) $('#palette').close();
+    closeSheet();
     RENDER[name]();
     liveTimer();
     window.scrollTo(0, 0);
+    reach(name);
   }
   function go(name) { if (location.hash === '#' + name) showTab(name); else location.hash = '#' + name; }
   function refreshState() {
@@ -752,7 +1071,7 @@
       clear(formBox).appendChild(batchForm(b, function () { refreshState().then(function () { renderInventory(); }); }, function () { renderInventory(); }));
       addBtn.hidden = true;
     }
-    var addBtn = el('button', { class: 'btn primary big', type: 'button', text: 'Add a batch', onclick: function () { openForm(null); } });
+    var addBtn = el('button', { id: 'add-batch', class: 'btn primary big', type: 'button', text: 'Add a batch', onclick: function () { openForm(null); } });
     root.appendChild(addBtn);
     var list = el('div', { class: 'grid' });
     root.appendChild(list);
@@ -765,8 +1084,8 @@
         api('DELETE', '/api/batches/' + b.id).then(function () { toast('Batch removed. Its past sessions stay in History.'); return refreshState(); })
           .then(function () { renderInventory(); }, function (e) { del.disabled = false; toast(errText(e), true); });
       };
-      list.appendChild(el('div', { class: 'card product' }, b.set_code ? artHead(b.set_code) : null, el('div', { class: 'body' },
-        el('h3', { text: b.name || 'Batch' }),
+      list.appendChild(el('div', { class: 'card product' }, b.set_code ? artHead(b.set_code) : el('div', { class: 'art-head fallback' }, icon('inventory')), el('div', { class: 'body' },
+        el('h3', { text: b.name || 'Batch' }), stockMeter(b),
         el('p', { class: 'muted', text: [s ? s.name : b.set_code, num(b.quantity) + ' × ' + words(b.kind || 'other').toLowerCase(), b.created ? 'added ' + when(b.created) : ''].filter(Boolean).join(' · ') }),
         el('div', { class: 'kv' },
           el('div', {}, el('span', { class: 'k', text: 'Cost per pack' }), el('span', { class: 'v', text: money(b.cost_per_pack_cents) })),
@@ -811,7 +1130,7 @@
         var r = f.read();
         if (!r.ok) ok = false; else if (!r.omit) body[f.key] = r.value;
       });
-      if (!ok) return;
+      if (!ok) { focusOn(!body.name ? nameIn : $('.field.bad', $('#tab-inventory'))); return; }
       save.disabled = true;
       api(isNew ? 'POST' : 'PUT', isNew ? '/api/batches' : '/api/batches/' + b.id, body).then(function () {
         toast('Batch saved.');
@@ -850,6 +1169,11 @@
     }
     var batch = batchById(S.plan.batchId);
     var left = el('div', { class: 'col' }), right = el('div', { class: 'col', id: 'plan-out' });
+    add(root, el('div', { class: 'tools steps-nav' },
+      action('Batch', 'inventory', function () { focusOn($('.bigsel', left)); }, 'btn small'),
+      action('Format', 'plan', function () { focusOn(fcard); }, 'btn small'),
+      action('Numbers', 'settings', function () { focusOn(inputs); }, 'btn small'),
+      action('Result', 'compare', function () { focusOn($('.result', right) ? right : $('#calculate') || formCard); }, 'btn small')));
     root.appendChild(el('div', { class: 'two' }, left, right));
 
     var info = el('p', { class: 'muted', text: batchLine(batch) });
@@ -871,11 +1195,14 @@
       });
     }
 
-    var fcard = el('div', { class: 'card' }, el('span', { class: 'label', text: '2. Which format' }));
+    var fcard = el('div', { class: 'card format-panel' }, el('span', { class: 'label', text: '2. Which format' }));
     var flist = el('div', { class: 'formats', role: 'radiogroup', 'aria-label': 'Format' });
     allowed.forEach(function (f) {
       flist.appendChild(el('button', { type: 'button', class: 'fmt', role: 'radio', 'aria-checked': String(f.id === S.plan.formatId), onclick: function () {
         S.plan.formatId = f.id; store('plan.format', f.id); S.plan.result = null; renderPlan();
+        var chosen = $('#tab-plan .fmt[aria-checked=true]');
+        chosen.focus({ preventScroll: true });
+        chosen.scrollIntoView({ block: 'nearest' });
       } }, el('b', { text: f.name }), f.summary ? el('span', { text: f.summary }) : null));
     });
     fcard.appendChild(flist);
@@ -889,21 +1216,25 @@
           el('span', { class: 'rule' }, 'Whatnot\'s ' + (r.text || 'rules do not allow it.') + ' ',
             r.url ? el('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer', text: 'Read the rule' }) : null)));
       });
-      fcard.appendChild(bl);
+      right.after(bl);
     }
     left.appendChild(fcard);
 
     var format = formatById(S.plan.formatId);
     if (!format) { left.appendChild(el('p', { class: 'muted', text: 'No formats are available.' })); return; }
+    var inputs = el('div', { class: 'col inputs' });
     if (format.id === 'rip_singles') {
-      left.appendChild(batch.set_code ? caseRatesCard(batch.set_code)
+      inputs.appendChild(batch.set_code ? caseRatesCard(batch.set_code)
         : el('div', { class: 'card' }, el('p', { class: 'err', text: 'This batch has no set code, so YGOMath can\'t look up its card prices or pull rates. Add the set code to the batch on Inventory.' })));
     }
-    var formCard = el('div', { class: 'card' }, el('span', { class: 'label', text: '3. Your numbers for ' + format.name }), el('p', { class: 'muted', text: 'Loading…' }));
-    left.appendChild(formCard);
+    var formCard = el('div', { class: 'card numbers' }, el('span', { class: 'label', text: '3. Your numbers for ' + format.name }), el('p', { class: 'muted', text: 'Loading…' }));
+    right.before(inputs);
+    inputs.appendChild(formCard);
+    add(inputs, action('Back to formats', 'plan', function () { focusOn(fcard); }, 'btn small'));
+    add(fcard, action('Go to your numbers', 'arrow', function () { focusOn(inputs); }, 'btn small'));
     var want = S.plan.batchId + '|' + format.id;
-    loadRates(batch.set_code).then(function (rates) {
-      if (S.tab !== 'plan' || want !== S.plan.batchId + '|' + S.plan.formatId) return;
+    loadRates(batch.set_code, function (e) { retry(formCard, e, renderPlan); }).then(function (rates) {
+      if (!rates || S.tab !== 'plan' || want !== S.plan.batchId + '|' + S.plan.formatId) return;
       clear(formCard).appendChild(el('span', { class: 'label', text: '3. Your numbers for ' + format.name }));
       var form = buildForm(format, { rarities: rarityNames(rates), batchId: batch.id });
       S.plan.form = form;
@@ -912,16 +1243,20 @@
       formCard.appendChild(form.node);
       suggestPrices(batch, form, hint);
       var err = el('p', { class: 'err', role: 'alert' });
-      var goBtn = el('button', { class: 'btn primary big', type: 'button', text: 'Work it out', onclick: function () {
+      var goBtn = el('button', { id: 'calculate', class: 'btn primary big', type: 'button', text: 'Work it out', onclick: function () {
         err.textContent = '';
         var r = form.read();
-        if (!r.ok) { err.textContent = 'Fix the marked fields above first.'; return; }
+        if (!r.ok) {
+          err.textContent = 'Fix the marked fields above first.';
+          focusOn($('.field.bad input', formCard));
+          return;
+        }
         goBtn.disabled = true;
         goBtn.textContent = 'Working it out…';
         api('POST', '/api/plan', { batch_id: batch.id, format: format.id, params: r.params }).then(function (res) {
           S.plan.result = { res: res, params: r.params, key: want, fresh: true };
           drawPlanResult(right, batch, format);
-          if (window.innerWidth < 1000) right.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (right.isConnected && S.tab === 'plan') focusOn(right);
         }, function (e) {
           err.textContent = errText(e);
           var bad = e && e.field ? form.fields.filter(function (f) { return f.key === e.field; })[0] : null;
@@ -930,16 +1265,14 @@
       } });
       formCard.appendChild(err);
       formCard.appendChild(goBtn);
+      add(formCard, el('p', { class: 'help', text: 'Work it out shows the estimate below. You can adjust your numbers and try again.' }));
     });
     drawPlanResult(right, batch, format);
   }
   function drawPlanResult(right, batch, format) {
     clear(right);
     var pr = S.plan.result;
-    if (!pr || pr.key !== batch.id + '|' + format.id) {
-      right.appendChild(el('div', { class: 'card empty' }, el('p', { class: 'muted', text: 'Fill in your numbers and press "Work it out". The result shows expected profit, the range, and the chance of a loss.' })));
-      return;
-    }
+    if (!pr || pr.key !== batch.id + '|' + format.id) return;
     var rc = resultCard(pr.res);
     if (pr.fresh) { rc.classList.add('reveal'); pr.fresh = false; }
     right.appendChild(rc);
@@ -956,7 +1289,7 @@
       }, function (e) { start.disabled = false; err.textContent = errText(e); });
     } });
     right.appendChild(el('div', { class: 'card' },
-      el('p', { class: 'help', text: 'Going live with this? A session saves this estimate and today\'s fee rates, then tracks your real sales against it.' }), err, start));
+      el('p', { class: 'help', text: 'Going live with this? A session saves this estimate and the current fee rates, then tracks your real sales against it.' }), err, start));
   }
   function suggestPrices(batch, form, hint) {
     var byKey = {};
@@ -1094,7 +1427,7 @@
         (pr.presale ? '. Some are pre-release prices, which often drop after launch: press Update prices again then.' : '.') }));
     }
     api('GET', '/api/case-rates/' + encodeURIComponent(code)).then(draw, function (e) {
-      clear(card).appendChild(el('p', { class: 'err', text: errText(e) }));
+      retry(card, e, renderPlan);
     });
     return card;
   }
@@ -1108,23 +1441,32 @@
     if (!batchById(compareState.batchId)) compareState.batchId = (batchById(store('compare.batch')) || batchById(S.plan.batchId) || batches()[0]).id;
     var batch = batchById(compareState.batchId);
     root.appendChild(el('p', { class: 'lead', text: 'The same batch in every format, side by side. Each format uses the numbers you last typed for it on the Plan tab.' }));
+    add(root, el('div', { class: 'tools' },
+      action('Format finder', 'search', function () { focusOn($('#tab-compare > .suggest')); }, 'btn small'),
+      action('Price history', 'history', function () { focusOn($('.hold', root)); }, 'btn small')));
     var card = el('div', { class: 'card' }, el('label', { class: 'label', text: 'Batch' }),
       batchPicker(batch.id, function (id) { compareState.batchId = +id || id; store('compare.batch', compareState.batchId); compareState.out = null; renderCompare(); }),
       el('p', { class: 'muted', text: batchLine(batch) }));
     root.appendChild(card);
     var out = el('div');
-    var listBox = el('div', { class: 'checks' });
+    var listBox = el('div', { class: 'checks loading', text: 'Loading formats…' });
     card.appendChild(listBox);
     var err = el('p', { class: 'err', role: 'alert' });
     var btn = el('button', { class: 'btn primary big', type: 'button', text: 'Compare' });
     card.appendChild(err);
+    btn.disabled = true;
     card.appendChild(btn);
     root.appendChild(out);
     root.appendChild(findCard(batch));
     root.appendChild(holdCard(batch));
 
-    loadRates(batch.set_code).then(function (rates) {
-      if (S.tab !== 'compare') return;
+    loadRates(batch.set_code, function (e) {
+      listBox.classList.remove('loading');
+      retry(listBox, e, renderCompare);
+    }).then(function (rates) {
+      if (!rates || S.tab !== 'compare') return;
+      clear(listBox).classList.remove('loading');
+      btn.disabled = false;
       var ready = [];
       // the ticks you left last time (saved on this device); the first time, every format that is ready
       var ticked = store('compare.ticked');
@@ -1158,6 +1500,7 @@
         api('POST', '/api/compare', { batch_id: batch.id, params_by_format: pbf }).then(function (d) {
           compareState.out = d;
           drawCompare(out, batch);
+          if (S.tab === 'compare' && out.isConnected) focusOn(out);
         }, function (e) { err.textContent = errText(e); }).then(function () { btn.disabled = false; btn.textContent = 'Compare'; });
       };
     });
@@ -1338,6 +1681,7 @@
       grid.appendChild(el('div', { class: 'card cmp' },
         el('h3', { text: formatName(r.format) }), tags,
         heroes(r),
+        isNum(sim.p_loss) && r.format !== 'giveaway_plan' ? el('progress', { class: 'risk', 'aria-label': 'Chance of a loss', max: 1, value: sim.p_loss }) : null,
         el('table', { class: 'tbl' }, el('tbody', {},
           tr('Range (bad show to good show)', money(sim.p10_cents) + ' to ' + money(sim.p90_cents)),
           tr('Typical show', money(sim.p50_cents)),
@@ -1369,7 +1713,11 @@
     var root = clear($('#tab-pulls'));
     root.appendChild(el('h2', { text: 'Pulls' }));
     root.appendChild(el('p', { class: 'lead', text: 'The cards you ripped and how many of each. The total is what they\'d bring sold one by one on Whatnot, after its fees. Saved here and on your phone.' }));
-    var totalBox = el('div'), listBox = el('div'), err = el('p', { class: 'err', role: 'alert' });
+    add(root, el('div', { class: 'tools' },
+      action('Find a card', 'search', function () { focusOn($('.pulls-add', root)); }, 'btn small'),
+      action('Your pulls', 'pulls', function () { focusOn(listBox); }, 'btn small'),
+      action('Sales', 'history', function () { focusOn($('.sold-list', root)); }, 'btn small')));
+    var totalBox = el('div', { class: 'totals' }, el('p', { class: 'loading', text: 'Loading pulls…' })), listBox = el('div', { class: 'holdings' }), err = el('p', { class: 'err', role: 'alert' });
     var setsList = pullSets();
     var code = store('pulls.set');
     if (!setsList.some(function (s) { return s.code === code; })) code = setsList.length ? setsList[0].code : null;
@@ -1387,6 +1735,7 @@
       q.addEventListener('input', function () { clearTimeout(pullsState.timer); pullsState.timer = setTimeout(search, 250); });
       function search() {
         var want = code + '|' + q.value;
+        foundNote.textContent = 'Looking up cards…';
         api('GET', '/api/pulls/cards?set_code=' + encodeURIComponent(code) + '&q=' + encodeURIComponent(q.value)).then(function (d) {
           if (S.tab !== 'pulls' || want !== code + '|' + q.value) return;
           clear(found);
@@ -1397,9 +1746,9 @@
               el('span', { class: 'pr', text: isNum(c.market_cents) ? money(c.market_cents) : '?' })));
           });
           var p = d.prices || {};
-          foundNote.textContent = d.count ? 'Tap a card to add one. Most valuable first. ' + num(d.count) + ' priced cards' + (p.source ? ', prices from ' + p.source : '') + (p.taken_at ? ' (' + String(p.taken_at).slice(0, 10) + ')' : '') + (p.old ? ', old: press Update prices on Settings' : '') + '.'
+          foundNote.textContent = q.value && !(d.cards || []).length ? 'No cards match. Try a shorter name, card number or rarity.' : d.count ? 'Tap a card to add one. Most valuable first. ' + num(d.count) + ' priced cards' + (p.source ? ', prices from ' + p.source : '') + (p.taken_at ? ' (' + String(p.taken_at).slice(0, 10) + ')' : '') + (p.old ? ', old: press Update prices on Settings' : '') + '.'
             : 'No card prices are saved for this set yet. Press Update prices on the Settings tab, or add a card by hand below.';
-        }, function (e) { foundNote.textContent = errText(e); });
+        }, function (e) { if (want === code + '|' + q.value) { clear(found); retry(foundNote, e, search); } });
       }
       var bulkN = el('input', { type: 'text', inputmode: 'numeric', value: '10', 'aria-label': 'Bulk cards to add', class: 'bulk-n' });
       var hn = el('input', { type: 'text', placeholder: 'Card name', 'aria-label': 'Card name' });
@@ -1426,9 +1775,7 @@
         err]);
       search();
     }
-    root.appendChild(totalBox);
-    root.appendChild(addCard);
-    root.appendChild(listBox);
+    add(root, el('div', { class: 'binder' }, totalBox, el('div', {}, addCard, listBox)));
 
     function addPull(body, what) {
       err.textContent = '';
@@ -1523,7 +1870,7 @@
           } })), e);
     }
     function salesCard(v) {
-      var sales = v.sales || [], c = el('div', { class: 'card' }, el('h3', { text: 'Sold' }));
+      var sales = v.sales || [], c = el('div', { class: 'card sold-list' }, el('h3', { text: 'Sold' }));
       if (!sales.length) { c.appendChild(el('p', { class: 'muted', text: 'Nothing sold yet. Press Sold under a card when it sells.' })); return c; }
       sales.forEach(function (s) {
         c.appendChild(el('div', { class: 'pull-row' },
@@ -1616,7 +1963,7 @@
         el('div', { class: 'fields' }, fields.map(function (f) { return f.node; })), e2, save);
     }
     if (pullsState.view) draw();
-    api('GET', '/api/pulls').then(function (v) { if (S.tab !== 'pulls') return; pullsState.view = v; draw(); }, function (e) { err.textContent = errText(e); });
+    api('GET', '/api/pulls').then(function (v) { if (S.tab !== 'pulls') return; pullsState.view = v; draw(); }, function (e) { retry(totalBox, e, renderPulls); });
   }
 
   /* ---------- sessions: read whatever shape the server sends ---------- */
@@ -1717,7 +2064,7 @@
     ui.vs = el('div', { class: 'vs', text: '' });
     ui.conn = el('span', { class: 'conn', text: '' });
     var head = el('div', { class: 'live-head' },
-      el('div', { class: 'live-title' }, el('b', { text: s.batch_name }), el('span', { text: formatName(s.format) })),
+      el('div', { class: 'live-title' }, el('h2', { text: 'Live show' }), el('b', { text: s.batch_name }), el('span', { text: formatName(s.format) })),
       el('button', { class: 'btn small', type: 'button', text: 'Switch', onclick: function () { S.live.id = null; store('live.id', null); livePicker(root); } }));
     var liveSet = (s.batch || {}).set_code || '';
     var heroBg = el('div', { class: 'bg', 'aria-hidden': 'true' });
@@ -1754,8 +2101,9 @@
         ev = { type: 'sale', price_cents: p.value, new_buyer: ui.newBuyer, packs: 1 };
       }
       store('live.price', ui.price.value);
-      postEvent(ev, function () { if (isRun) ui.packsOpened.value = ''; });
+      postEvent(ev, function () { if (isRun) ui.packsOpened.value = ''; }).catch(setSaleError);
     } });
+    function setSaleError(e) { ui.priceErr.textContent = errText(e) + ' Check the latest entries before trying again.'; }
     var saleCard = el('div', { class: 'card live-sale' },
       el('div', { class: 'sale-row' + (isRun ? ' run' : '') },
         el('div', { class: 'inwrap price' }, el('span', { class: 'adorn', text: '$' }), ui.price),
@@ -1776,7 +2124,7 @@
     if (!rar.length) rar = ['Ultra Rare', 'Secret Rare', 'Starlight Rare'];
     var hitRow = el('div', { class: 'hit-row' });
     rar.concat(['Other hit']).forEach(function (r) {
-      hitRow.appendChild(el('button', { class: 'btn hit ' + rarityClass(r), type: 'button', text: r, onclick: function () { hitFx(r, liveSet); postEvent({ type: 'hit', rarity: r }); } }));
+      hitRow.appendChild(el('button', { class: 'btn hit ' + rarityClass(r), type: 'button', text: r, onclick: function () { hitFx(r, liveSet); postEvent({ type: 'hit', rarity: r }).catch(setSaleError); } }));
     });
     var hitCard = el('div', { class: 'card' }, el('span', { class: 'label', text: 'Hit! Tap the rarity' }), hitRow);
 
@@ -1865,6 +2213,7 @@
     busy(true);
     S.live.gen++;
     return api('POST', '/api/sessions/' + ui.id + '/events', { event: ev }).then(function (d) {
+      ui.priceErr.textContent = '';
       toast('Saved: ' + describe(ev));
       if (navigator.vibrate) { try { navigator.vibrate(30); } catch (e) { /* not supported */ } }
       if (after) after();
@@ -1941,7 +2290,7 @@
       var grid = el('div', { class: 'grid' });
       all.forEach(function (s) {
         var sum = s.summary || {};
-        grid.appendChild(el('div', { class: 'card' },
+        grid.appendChild(el('div', { class: 'card', 'data-show': s.id },
           el('h3', { text: s.batch_name }),
           el('p', { class: 'muted', text: formatName(s.format) + ' · ' + (when(s.started, true) || 'no date') + (s.ended ? '' : ' · still open') }),
           el('div', { class: 'kv' },
@@ -1955,7 +2304,7 @@
             s.ended ? null : el('button', { class: 'btn primary', type: 'button', text: 'Open in Live', onclick: function () { S.live.id = s.id; store('live.id', s.id); go('live'); } }))));
       });
       box.appendChild(grid);
-    }, function (e) { clear(box).appendChild(el('p', { class: 'err', text: errText(e) })); });
+    }, function (e) { retry(box, e, renderHistory); });
 
     var codes = [];
     batches().forEach(function (b) { if (b.set_code && codes.indexOf(b.set_code) < 0) codes.push(b.set_code); });
@@ -1992,8 +2341,8 @@
         s.prediction && s.prediction.summary ? el('p', { class: 'help', text: 'The estimate at the start: ' + s.prediction.summary }) : null,
         el('p', { class: 'help', text: 'Worked out with the fee rates saved when this session started.' }),
         s.events.length ? ol : el('p', { class: 'muted', text: 'Nothing was logged.' })));
-      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, function (e) { clear(box).appendChild(el('p', { class: 'err', text: errText(e) })); });
+      focusOn(box);
+    }, function (e) { retry(box, e, function () { sessionDetail(box, id); }); });
   }
 
   /* ---------- Settings ---------- */
@@ -2017,7 +2366,7 @@
 
     // fees
     var sources = (st.defaults && st.defaults.fees) || st.fee_sources || {};
-    var card = el('div', { class: 'card' }, el('h3', { text: 'Whatnot fees' }));
+    var card = el('div', { class: 'card', id: 'fees' }, el('h3', { text: 'Whatnot fees' }));
     if (st.fees_warning) {
       card.appendChild(el('p', { class: 'warnbox', text: '⚠ These fees were last checked ' + (isNum(st.fees_age_days) ? num(st.fees_age_days) + ' days ago' : 'a while ago') + '. Open the source links, compare, then press the button below.' }));
     }
@@ -2066,7 +2415,7 @@
       api('PUT', '/api/settings', { fees: out, fee_check_days: d.value }).then(function () { toast('Fees saved. New plans and sessions use them.'); return refreshState(); })
         .then(function () { renderSettings(); }, function (e) { save.disabled = false; err.textContent = errText(e); });
     } });
-    var checked = el('button', { class: 'btn big', type: 'button', text: 'I checked the fees today', onclick: function () {
+    var checked = el('button', { class: 'btn big', type: 'button', text: 'Mark fees as checked', onclick: function () {
       checked.disabled = true;
       api('POST', '/api/settings/fees-checked', {}).then(function () { toast('Thanks. The reminder is reset.'); return refreshState(); })
         .then(function () { renderSettings(); }, function (e) { checked.disabled = false; err.textContent = errText(e); });
@@ -2081,9 +2430,9 @@
       sets().forEach(function (s) { pick.appendChild(el('option', { value: s.code, text: s.name + ' (' + s.code + ')' })); });
       var keep = store('settings.set');
       if (keep && setByCode(keep)) pick.value = keep;
-      var priceBox = el('div'), rateBox = el('div');
+      var priceBox = el('div', { id: 'market' }), rateBox = el('div', { id: 'odds' });
       pick.onchange = function () { store('settings.set', pick.value); drawPrices(priceBox, pick.value); drawRates(rateBox, pick.value); };
-      root.appendChild(el('div', { class: 'card' }, el('h3', { text: 'Prices and pull rates' }), el('label', { class: 'label', text: 'Set' }), pick));
+      root.appendChild(el('div', { class: 'card', id: 'price-set' }, el('h3', { text: 'Prices and pull rates' }), el('label', { class: 'label', text: 'Set' }), pick));
       root.appendChild(priceBox);
       root.appendChild(rateBox);
       drawPrices(priceBox, pick.value);
@@ -2093,7 +2442,7 @@
     // phone
     var phone = settings.phone || st.phone || null;
     if (phone && typeof phone === 'object') {
-      var pcard = el('div', { class: 'card' }, el('h3', { text: 'Phone' }));
+      var pcard = el('div', { class: 'card', id: 'phone-setup' }, el('h3', { text: 'Phone' }));
       var purl = phone.url || '';
       if (purl) {
         pcard.appendChild(el('p', {}, 'On your iPhone, with Tailscale on, open in Safari: ', el('b', { class: 'addr', text: purl })));
@@ -2118,6 +2467,11 @@
       }
       root.appendChild(pcard);
     }
+    var sections = el('div', { class: 'tools settings-links' });
+    [['Fees', '#fees'], ['Prices', '#price-set'], ['Pull rates', '#odds'], ['Phone', '#phone-setup']].forEach(function (pair) {
+      if ($(pair[1], root)) add(sections, action(pair[0], null, function () { focusOn($(pair[1], root)); }, 'btn small'));
+    });
+    $('h2', root).after(sections);
     root.appendChild(el('p', { class: 'muted pad', text: 'YGOMath ' + clean(st.version || '') + (MOCK ? ' · test data (mock mode)' : '') }));
   }
   function drawPrices(box, code) {
@@ -2167,7 +2521,7 @@
     }
     function load(note) {
       return api('GET', '/api/prices?set_code=' + encodeURIComponent(code)).then(function (d) { fill(d, note); },
-        function (e) { clear(card).appendChild(el('h3', { text: 'Prices' })); card.appendChild(el('p', { class: 'err', text: errText(e) })); });
+        function (e) { retry(card, e, function () { drawPrices(box, code); }); });
     }
     load();
   }
@@ -2176,8 +2530,11 @@
     var card = el('div', { class: 'card' }, el('h3', { text: 'Pull rates' }), el('p', { class: 'muted', text: 'Loading…' }));
     box.appendChild(card);
     delete rateCache[code];
-    loadRates(code).then(function (list) {
-      clear(card).appendChild(el('h3', { text: 'Pull rates' }));
+    loadRates(code, function (e) {
+      retry(card, e, function () { drawRates(box, code); });
+    }).then(function (list) {
+      if (!list) return;
+      clear(card).appendChild(el('h3', { text: 'Pull rates · ' + code }));
       card.appendChild(el('p', { class: 'help', text: 'How often each rarity shows up. A count per box (for hits that come a steady number per box), a chance per pack (for rare chases), or both. Konami publishes no odds for core sets, so most of these come from box tallies.' }));
       var rows = [], wrap = el('div', { class: 'rates' });
       function addRow(r) {
@@ -2239,7 +2596,10 @@
     var root = clear($('#tab-surprise'));
     root.appendChild(el('h2', { text: 'Surprise set' }));
     root.appendChild(el('p', { class: 'lead', text: 'List what goes in the set and what each item cost you. YGOMath works out the price per pull after Whatnot\'s fees, and shows what each item does to your result.' }));
-    var box = el('div'), err = el('p', { class: 'err', role: 'alert' });
+    add(root, el('div', { class: 'tools' },
+      action('Add items', 'plus', function () { focusOn($('#set-add')); }, 'btn small'),
+      action('Build from a price', 'surprise', function () { focusOn($('#set-build')); }, 'btn small')));
+    var box = el('div', { class: 'set-layout' }, el('p', { class: 'loading', text: 'Opening your set…' })), err = el('p', { class: 'err', role: 'alert' });
     root.appendChild(err);
     root.appendChild(box);
 
@@ -2261,6 +2621,9 @@
       clear(box);
       var v = surpriseState.view, st = v.set, r = v.result;
       if (r.pulls) box.appendChild(priceCard(st, r));
+      else box.appendChild(el('div', { class: 'card empty' }, icon('surprise'), el('h3', { text: 'Your set is empty' }),
+        el('p', { text: 'Add packs, cards or other items to see a price per pull. Or start with a price to work out the mix.' }),
+        action('Add the first item', 'plus', function () { focusOn($('#set-add')); }, 'btn primary')));
       box.appendChild(builderCard(v));
       box.appendChild(addCard(v));
       if (r.pulls) {
@@ -2312,7 +2675,7 @@
 
     function builderCard(v) {
       var bs = v.sources.batches || [], goalPct = Math.round(v.result.settings.target_bps / 100);
-      var c = el('div', { class: 'card pulls-add sset-add' }, el('h3', { text: 'Build it from a starting price' }));
+      var c = el('div', { class: 'card pulls-add sset-add', id: 'set-build' }, el('h3', { text: 'Build it from a starting price' }));
       c.appendChild(el('p', { class: 'help', text: 'Say what a pull starts at, the big item and what the other pulls are. YGOMath works out how many of the others it takes per big item, like 30 packs to 1 box.' }));
       var price = numIn('num-m', 'Starting price per pull', store('surprise.start') || '5.00', 'decimal', '5.00');
       var top = el('select', { 'aria-label': 'The big item' }), fil = el('select', { 'aria-label': 'The other pulls' });
@@ -2354,7 +2717,8 @@
         else if (fil.value === 'all') fs = bs.map(packOf);
         else fs = [packOf(batch(fil.value))];
         store('surprise.start', price.value.trim());
-        api('POST', '/api/surprise/suggest', { price_cents: pm.value, top: t, top_qty: q.value, fillers: fs }).then(function (res) { showRates(res, pm.value); }, function (err2) { e.textContent = errText(err2); });
+        clear(out).appendChild(el('p', { class: 'loading', text: 'Working out the mix…' }));
+        api('POST', '/api/surprise/suggest', { price_cents: pm.value, top: t, top_qty: q.value, fillers: fs }).then(function (res) { showRates(res, pm.value); }, function (err2) { clear(out); e.textContent = errText(err2); });
       } }));
       c.appendChild(e);
       c.appendChild(out);
@@ -2385,7 +2749,7 @@
     }
 
     function addCard(v) {
-      var c = el('div', { class: 'card pulls-add sset-add' }, el('h3', { text: 'Add to the set' }));
+      var c = el('div', { class: 'card pulls-add sset-add', id: 'set-add' }, el('h3', { text: 'Add to the set' }));
       var bs = v.sources.batches || [], cs = v.sources.pulls || [];
       // packs from a batch
       if (bs.length) {
@@ -2440,6 +2804,7 @@
         c.appendChild(el('div', { class: 'pull-row' },
           el('div', { class: 'who' },
             el('span', { class: 'nm', text: x.name }),
+            el('progress', { max: 10000, value: x.chance_bps, 'aria-label': 'Chance per pull' }),
             el('span', { class: 'meta', text: 'cost you ' + money(x.paid_cents) + (isNum(x.market_cents) ? ' · market ' + money(x.market_cents) : '') }),
             el('span', { class: 'meta', text: Math.round(x.chance_bps / 100) + '% of pulls (' + x.qty + ' of ' + r.pulls + ')' })),
           el('div', { class: 'qty' },
@@ -2477,7 +2842,7 @@
     }
 
     function privateCard(r) {
-      var pv = r.private, c = el('div', { class: 'card' }, el('h3', { text: 'For your eyes only' }));
+      var pv = r.private, c = el('div', { class: 'card private' }, el('h3', { text: 'For your eyes only' }));
       c.appendChild(el('p', { class: 'warn-line', text: 'Whatnot doesn\'t let you tell buyers the floor, the ceiling or the average of a Surprise Set. These numbers are for pricing, not for the show.' }));
       if (!pv.market_known_pulls) { c.appendChild(el('p', { class: 'muted', text: 'Add a market value to the items to see what buyers get for the price.' })); return c; }
       c.appendChild(el('table', { class: 'tbl' }, el('tbody', {},
@@ -2514,10 +2879,10 @@
       return c;
     }
 
-    api('GET', '/api/surprise').then(function (v) { if (S.tab !== 'surprise') return; surpriseState.view = v; draw(); }, function (e) { err.textContent = errText(e); });
+    api('GET', '/api/surprise').then(function (v) { if (S.tab !== 'surprise') return; surpriseState.view = v; draw(); }, function (e) { retry(box, e, renderSurprise); });
   }
 
-  var RENDER = { surprise: renderSurprise, inventory: function () { renderInventory(); }, plan: renderPlan, compare: renderCompare, live: renderLive, pulls: renderPulls, history: renderHistory, settings: renderSettings };
+  var RENDER = { home: renderHome, help: renderHelp, surprise: renderSurprise, inventory: function () { renderInventory(); }, plan: renderPlan, compare: renderCompare, live: renderLive, pulls: renderPulls, history: renderHistory, settings: renderSettings };
 
   /* ---------- start ---------- */
   function boot() {
@@ -2543,10 +2908,13 @@
       $('#boot').hidden = true;
       var want = location.hash.slice(1);
       if (!want && store('live.id') != null) want = 'live';
-      showTab(want || (batches().length ? 'plan' : 'inventory'));
+      setupNav();
+      showTab(want || 'home');
+      if (!want && !store('tourSeen')) tour();
     }, function (e) {
       var b = clear($('#boot'));
-      b.className = 'pad';
+      b.className = 'card empty boot-error';
+      add(b, el('h2', { text: 'Can’t open YGOMath' }));
       b.appendChild(el('p', { class: 'err', text: errText(e) }));
       b.appendChild(el('button', { class: 'btn primary big', type: 'button', text: 'Try again', onclick: function () { location.reload(); } }));
     });

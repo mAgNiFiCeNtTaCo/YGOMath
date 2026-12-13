@@ -3,6 +3,13 @@
 YGOMath tells you, before a stream, whether a rip is likely to make money after Whatnot's fees, and how likely
 it is to lose. Every number is an estimate from 10,000 simulated shows. Real shows vary.
 
+## Finding a tool
+
+Home shows your batches, recent shows and a shortcut to any open show. On the PC, use the left menu.
+On the iPhone, tap **More** for all screens. Use the magnifying glass or **Ctrl + K** to find a batch,
+format or tool. Open **Help** for the tour and shortcuts. If a live session is saved on this device,
+YGOMath opens it when you return.
+
 ## Before the stream (on the PC)
 1. **Inventory:** add what you bought: the set, box / case / packs / tin, how many, what you paid, the sales tax
    you paid, and what shipping it cost to get to you. YGOMath works out your **cost per pack**.
@@ -16,7 +23,7 @@ it is to lose. Every number is an estimate from 10,000 simulated shows. Real sho
    single packs of the whole batch use different numbers of packs). **Try it on Plan** copies the suggested prices into
    that format's numbers. A higher price only helps if buyers really pay it.
 4. **Settings:** check the fees once a month (a red banner reminds you after 30 days), then press
-   **I checked the fees today**. Press **Update prices** for a set to get today's TCGplayer market prices.
+   **Mark fees as checked**. Press **Update prices** for a set to get the latest TCGplayer market prices.
 
 ## During the stream (on the iPhone)
 The first time: open the https address shown in Settings in Safari (Tailscale must be on, on the PC and the
@@ -45,7 +52,7 @@ On **Live**, start a session from your plan, then:
 - **Break-even:** the lowest typical price at which an average show stops losing money.
 - **Chance of a loss:** how many of the 10,000 simulated shows lost money.
 - **Bad / Typical / Good show:** 1 show in 10 does worse than "Bad", half do better than "Typical", 1 in 10 does
-  better than "Good". The chart shows all 10,000: red bars lost money, blue bars made money.
+  better than "Good". The chart shows all 10,000: red bars lost money, green bars made money.
 
 ## Each format in plain words
 - **Single packs:** each pack sold on its own, by auction or buy it now. No pull risk: the cards are the

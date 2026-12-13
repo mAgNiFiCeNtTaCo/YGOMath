@@ -3,6 +3,31 @@
  "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
  "runs": [
   {
+   "title": "Millennium Vault interface and portable 1.4.0",
+   "date": "2026-12-13",
+   "summary": "Revamped all screens for desktop and phone, added Home, search and Help, and tested the portable app.",
+   "stages": [
+    {
+     "name": "Design, build and verification",
+     "kind": "solo",
+     "sessions": [
+      {
+       "id": "codex-2026-12-13-0346",
+       "role": "Codex (GPT-6)",
+       "start": "2026-12-13T03:46",
+       "end": "2026-12-13T04:11",
+       "did": "Updated web/, HOW_TO_USE.md and the version. Checked all nine formats with sample data. All 289 tests passed twice.",
+       "outcome": "done",
+       "files": 14
+      }
+     ]
+    }
+   ],
+   "lessons": [
+    "Run unit tests separately from browser tests to avoid port collisions."
+   ]
+  },
+  {
    "title": "Planning a real show with the app (no code changed)",
    "date": "2026-12-13",
    "summary": "One session used the running app to plan a Whatnot stream: a rarity break of a Japanese set the app does not know, and a Surprise Set for Beyond the Brave; a batch and a saved set were added, no code.",

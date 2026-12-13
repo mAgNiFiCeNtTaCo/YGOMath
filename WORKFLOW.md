@@ -3,6 +3,14 @@
 Transcripts live in `~/.claude/projects/D--ClaudeProjects-YGOMath/<id>*.jsonl`. `WORKFLOW.html` is the picture of
 the same record (drawn from `workflow.json` by `_brain/workflow.py` on each /save-progress).
 
+Codex transcripts live under `~/.codex/sessions`.
+
+## 2026-12-13 Millennium Vault
+
+One Codex session (codex-2026-12-13-0346, 03:46–04:11 Central) reviewed the screens and received owner approval.
+It saved a rollback branch, captured sample screens, updated the web interface and guide, and tested the portable build.
+All 289 tests passed in the project and in the zip. Run the browser checks separately to avoid test port collisions.
+
 ## 2026-12-02 to 2026-12-03: research, plan, build, two review rounds
 
 ### At a glance

@@ -9,10 +9,10 @@ the iPhone during a stream; History of real against predicted.
   its own Edge app window; "Stop YGOMath" in the Start menu. PC http://127.0.0.1:5480/; phone
   https://taco.tail060b61.ts.net:5481/ through `tailscale serve` (set up 2026-12-03 with `tools\phone_setup.py`,
   checked with `--check`), behind a 6-digit PIN (Settings tab). Safari: Share, Add to Home Screen.
-- Look: dark duel-arena theme (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
+- Look: Millennium Vault with Home, Help, PC sidebar, phone dock, tool search and a skippable tour (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
   booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
   real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
-- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.3.0 built 2026-12-08; 1.1.1 published).
+- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.4.0 built and tested 2026-12-13; 1.1.1 published).
 - Tests: 289 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
   pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
@@ -25,6 +25,28 @@ the iPhone during a stream; History of real against predicted.
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
+### 2026-12-13: Millennium Vault interface and portable 1.4.0
+- The owner approved the design and navigation plan. Home shows stock and recent shows and can resume an open show.
+  A saved session still opens directly in Live. Home and Help join all eight existing screens. The PC sidebar and
+  phone menu share their destinations. Ctrl+K finds tools, batches and formats. Help lists shortcuts and reopens the tour.
+- Reworked all screens, including sign-in, startup, offline recovery and dialogs. Shared styling in web/theme.css,
+  local card art with missing-image fallbacks, reduced motion, gold stock meters and a two-column desktop estimate.
+  Cache v13 uses versioned URLs for the new page. Updated HOW_TO_USE.md. No changes to the calculator, databases,
+  server, ports, phone access or saved plans. The only Python change is the package version.
+- Rollback branch 'backup/pre-millennium-vault-2026-12-13' points to 159d2c3. The running server served the new
+  page from disk. No live restart, PIN change, push or release. A running process can still report version 1.3.0
+  until a future approved restart.
+- QA used sample data on a test port. Local gallery at specs/shots/vault/Review.html (33 before, 37 after,
+  7 additional phone views). Edge widths 320, 390, 768, 960, 1100 and 1440. All nine formats, comparison,
+  history learning failure and recovery with local data, live entries, sales, CSV, fees and pull rates checked.
+  No browser exceptions or console errors in the interaction runs. Verified offline recovery, reduced motion
+  and 36 main text/background pairs (minimum 6.19 to 1). Physical iPhone and live phone credentials untested.
+- Run the tests separately because they share ports. After an initial port collision, 289 unit tests passed,
+  tests/e2e_check.py passed, and the unpacked zip passed 289 tests and the launcher check. The packaged web files
+  match the project. Diff copy check returned zero hits. Report at specs/shots/vault/Copy-check.md.
+- dist/YGOMath-1.4.0.zip (12.7 MB), SHA-256 2ac8621cbe71b2650b756c970b992064144c4bc04e77cf6d33a9a0fc35701b94.
+  Per the project-only instructions, the shared brain, external reports and resource history were left untouched.
+
 ### 2026-12-13: planning a real show with the app (no code changed)
 - The owner planned a Whatnot stream: a break of Original Artwork Collection (Japanese OCG, code YAC1) and
   something for Beyond the Brave. All numbers came from the running app's API; nothing in the code changed, so no
