@@ -71,10 +71,7 @@ kbd { color:#dad3f2; background:#242039; border:1px solid #4c4266; font:600 12px
 .tabs a:hover,.jump-row:hover,.stock:hover { background:#ffffff09; color:var(--ink) }
 .tabs a[aria-current],.more-nav.selected { color:var(--gold); border-color:#ffcf6c52; background:linear-gradient(100deg,#ffd47726,#ffd47709); box-shadow:inset 3px 0 var(--gold) }
 [data-tab="live"] > .glyph { color:var(--red) }
-.seal { color:#b78f58; display:flex; margin-top:auto; align-items:center; gap:12px }
-.seal::before,.seal::after { content:""; height:1px; flex:1; background:linear-gradient(90deg,transparent,currentColor) }
-.seal::after { transform:scaleX(-1) }
-.seal .glyph { width:34px; height:34px; stroke-width:.85 }
+
 .banner { border-block:1px solid #d96278; background:#491c30; margin-bottom:14px }
 .banner a { color:#fff; text-decoration:underline }
 .card,.sheet,dialog {
@@ -149,7 +146,7 @@ dialog[open],.sheet,.toast:not([hidden]) { animation:arrive var(--enter) ease-ou
     linear-gradient(115deg,#1f1b36 5%,#19152e 44%,#352154 76%,#161127) padding-box,var(--edge) border-box;
   box-shadow:0 16px 44px #0004,inset 0 0 60px #0d071e88;
 }
-.stage::before { content:""; position:absolute; inset:7px; border:1px solid #f4ca7630; border-radius:16px; pointer-events:none }
+.stage::before { z-index:1; content:""; position:absolute; inset:7px; border:1px solid #f4ca7630; border-radius:16px; pointer-events:none }
 .stage::after { opacity:.68; z-index:-1 }
 .stage-text { width:56%; position:relative; z-index:1 }
 .eyebrow { display:flex; gap:9px; align-items:center; letter-spacing:.18em }
@@ -158,19 +155,16 @@ dialog[open],.sheet,.toast:not([hidden]) { animation:arrive var(--enter) ease-ou
 .stage h2::after,.live-title h2::after { display:none }
 .stage p { color:#d9d3e9; max-width:47ch; line-height:1.55 }
 .stage .row { margin-top:24px; gap:12px }
-.vault-art { position:absolute; width:44%; height:100%; right:1%; top:0; display:grid; place-items:center; pointer-events:none }
-.rings,.fan { position:absolute; display:grid; place-items:center }
-.rings {
-  width:min(420px,108%); aspect-ratio:1; color:var(--gold); border:1px solid #dcb36c85;
-  background:repeating-conic-gradient(#fbcc744f 0 1deg,transparent 1deg 5deg) border-box;
-  border-radius:50%; box-shadow:0 0 90px #9851ee59,inset 0 0 22px #ffc45a45,0 0 0 9px #251839,0 0 0 10px #f7cc7555;
-}
-.rings::before,.rings::after { content:""; position:absolute; inset:5%; border:1px solid #f7cc7599; border-radius:50%; background:radial-gradient(#6439a3,#231737 76%) }
-.rings::after { inset:10%; background:none; border-radius:0; transform:rotate(45deg); box-shadow:0 0 16px #e6a24540 }
-.rings .glyph { position:relative; width:42%; height:42%; stroke-width:.55; filter:drop-shadow(0 0 16px #efd07580) }
-.fan { width:min(180px,39%); aspect-ratio: .79; filter:drop-shadow(0 18px 16px #070718aa) }
+.vault-art { position:absolute; inset:0 0 0 43%; pointer-events:none }
+.mural { position:absolute; inset:0; overflow:hidden; pointer-events:none }
+.mural img { width:100%; height:100%; display:block; object-fit:cover; object-position:50% 31% }
+.vault-art .mural { mask-image:linear-gradient(100deg,transparent 5%,#0002 19%,#000b 36%,black 52%) }
+.vault-art .mural::after { content:""; position:absolute; inset:0; background:linear-gradient(0deg,#180d3a70,transparent 30%,transparent 85%,#15102a44) }
+.vault-art:has(.foil) .mural { opacity:.42 }
+.fan { position:absolute; inset:0 0 0 20%; display:grid; place-items:center }
 .foil {
-  position:absolute; inset:0; overflow:hidden; padding:6px; background:linear-gradient(142deg,#fff8c9,#e1a74b 22%,#8d5322 42%,#ffda86 74%,#fef0c9);
+  width:min(180px,39%); aspect-ratio:.79; filter:drop-shadow(0 18px 16px #070718aa);
+  position:absolute; overflow:hidden; padding:6px; background:linear-gradient(142deg,#fff8c9,#e1a74b 22%,#8d5322 42%,#ffda86 74%,#fef0c9);
   border-radius:10px; box-shadow:inset 0 0 0 2px #29182c,0 0 0 1px #ffde92,0 12px 28px #0007;
   display:flex; flex-direction:column;
 }
@@ -193,6 +187,7 @@ dialog[open],.sheet,.toast:not([hidden]) { animation:arrive var(--enter) ease-ou
 .home-grid { align-items:stretch; margin-bottom:28px }
 .stock { padding:14px 0; gap:14px }
 .stock .glyph,.thumb { color:var(--violet); width:44px; flex:none }
+.thumb:empty { display:none }
 .thumb { height:55px; display:grid; place-items:center }
 .thumb img { width:100%; height:55px; object-fit:contain; border-radius:5px }
 .stock span:nth-child(2) { flex:1; min-width:0 }
@@ -302,8 +297,9 @@ progress.risk { margin:0 0 14px }
 .product .kv .v { font-size:16px }
 .product .row .btn { flex:auto; padding-inline:9px }
 .product .row .primary { flex-basis:100% }
-.art-head { display:grid; place-items:center; background-image:radial-gradient(ellipse,#503b72,transparent) }
-.art-head>.glyph { position:relative; color:var(--gold); width:44px; height:44px }
+.art-head { display:grid; place-items:center }
+.art-head:empty:not([style]),.art-head:has(>.mural:empty) { display:none }
+.art-head>.mural { opacity:.82; mask-image:linear-gradient(black 68%,transparent) }
 .art-head .chase { width:100%; min-width:0 }
 .chase { scrollbar-width:thin; padding-top:10px }
 .chase::-webkit-scrollbar { display:block; height:6px }
@@ -311,8 +307,9 @@ progress.risk { margin:0 0 14px }
 .mini-card .rr { background:#0e0b1c; color:#ffe39a }
 .mini-card .pr { top:auto; bottom:27px; background:#073a31; color:#a1ffde }
 .missing-art { visibility:hidden }
-.mini-card:has(.missing-art) { background:radial-gradient(circle,#74568e,#241b3d 65%); border:1px solid var(--gold) }
-.mini-card:has(.missing-art)::before { position:absolute; font-size:26px; content:"✦"; left:40%; top:32%; color:var(--gold) }
+.mini-card:has(.missing-art) { background:var(--surface); border:1px solid var(--gold) }
+.mini-card:has(.missing-art) .nm { white-space:normal; position:absolute; inset:26px 4px; padding:5px; overflow:auto }
+.mini-card:has(.missing-art) .pr { bottom:4px }
 .two { display:flex; flex-direction:column; gap:var(--gap) }
 .two > * { min-width:0; margin:0 }
 .two .col>.card:last-child { margin:0 }
@@ -447,7 +444,7 @@ progress.risk { margin:0 0 14px }
 @media (max-width:959px) {
   .top { padding:14px var(--gutter) }
   .tabs { position:fixed; bottom:0; left:0; right:0; z-index:35; padding:6px 6px calc(5px + env(safe-area-inset-bottom)); border-top:1px solid #59465a; background:#111020f7; backdrop-filter:blur(12px); gap:2px }
-  .tabs small,.tabs .wide,.dock span:not(.short),.seal { display:none }
+  .tabs small,.tabs .wide,.dock span:not(.short) { display:none }
   .tabs .dock,.more-nav { flex:1 1 0; min-width:0; display:flex; flex-direction:column; justify-content:center; gap:3px; padding:0; height:54px; font-size:12px }
   .dock[data-tab=live] { order:2 }
   .dock[data-tab=pulls] { order:3 }
@@ -469,10 +466,11 @@ progress.risk { margin:0 0 14px }
   .stage p { font-size:15px; max-width:none }
   .stage .row { margin-top:14px; gap:8px }
   .stage .btn { padding-inline:10px; font-size:14px; flex:auto }
-  .vault-art { width:36%; height:96px; top:18px; right:2% }
-  .rings { width:80% }
-  .fan { width:41% }
-  .foil { padding:3px; border-radius:4px }
+  .vault-art { inset:0 0 auto auto; width:56%; height:155px; mask-image:linear-gradient(black 54%,transparent) }
+  .vault-art .mural { mask-image:linear-gradient(95deg,transparent 4%,black 53%) }
+  .vault-art .mural img { object-position:50% 20% }
+  .fan { inset:14px 3% auto 32%; height:96px }
+  .foil { width:min(41%,76px); padding:3px; border-radius:4px }
   .foil span { font-size:0; height:4px }
   .foil img { border-width:1px; border-radius:3px }
   .quick { align-items:start; flex-direction:column; gap:6px; font-size:15px }
@@ -526,7 +524,7 @@ progress.risk { margin:0 0 14px }
 .dialog-head { flex-wrap:nowrap }
 .dialog-head h2 { font-size:clamp(20px,5vw,25px) }
 .dialog-head .dismiss { flex:none }
-.foil > .glyph { color:#4b2d0a; margin:auto; width:60%; height:60% }
+
 .mini-card::after { bottom:20%; opacity:.5 }
 .tools .btn { min-height:44px }
 .steps-nav { gap:6px }

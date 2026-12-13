@@ -3,6 +3,31 @@
  "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
  "runs": [
   {
+   "title": "Official artwork for Home, Inventory and Live",
+   "date": "2026-12-13",
+   "summary": "Replaced the missing-set emblem with official card artwork and verified the portable 1.4.1 build.",
+   "stages": [
+    {
+     "name": "Artwork and verification",
+     "kind": "solo",
+     "sessions": [
+      {
+       "id": "codex-2026-12-13-0346",
+       "role": "Codex (GPT-6)",
+       "start": "2026-12-13T12:33",
+       "end": "2026-12-13T12:40",
+       "did": "Updated web/, the version and project notes. Checked Edge at four widths and tested the portable app.",
+       "outcome": "done",
+       "files": 10
+      }
+     ]
+    }
+   ],
+   "lessons": [
+    "Include batches without a set code when reviewing Home."
+   ]
+  },
+  {
    "title": "Millennium Vault interface and portable 1.4.0",
    "date": "2026-12-13",
    "summary": "Revamped all screens for desktop and phone, added Home, search and Help, and tested the portable app.",

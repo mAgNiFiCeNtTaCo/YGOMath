@@ -690,17 +690,47 @@
     artCards(st).forEach(function (c) { var m = miniCard(c, big); m.setAttribute('role', 'listitem'); row.appendChild(m); });
     return row;
   }
-  // A product banner: the set's booster picture behind its chase cards. Fills itself in when the art arrives.
+  // Decorative artwork only. Never put a different set's cards in a product list or a pull.
+  function mural(host, cards) {
+    var art = el('div', { class: 'mural', 'aria-hidden': 'true' });
+    host.prepend(art);
+    function paint(list, fallback) {
+      if (!art.parentNode) return;
+      if (!list.length) {
+        clear(art);
+        if (fallback) fallback();
+        return;
+      }
+      var card = list[0];
+      var image = el('img', { alt: '', decoding: 'async', onerror: function () {
+        if (art.firstChild === image) paint(list.slice(1), fallback);
+      } });
+      art.replaceChildren(image);
+      image.src = card.img;
+    }
+    paint(cards, function () {
+      loadArt('MAMO', function (st) {
+        var pool = artCards(st);
+        // Dark Magician, the Pharaoh's Servant. The local cache can be re-ranked by market price.
+        pool.sort(function (a, b) { return Number(b.id === 88570003) - Number(a.id === 88570003); });
+        if (!pool.length) {
+          Object.keys(ART).some(function (code) {
+            pool = artCards(ART[code].st);
+            return pool.length > 0;
+          });
+        }
+        paint(pool);
+      });
+    });
+  }
   function artHead(code) {
     var head = el('div', { class: 'art-head' });
-    head.appendChild(icon('inventory'));
     loadArt(code, function (st) {
-      if (!st) return;
-      var img = safeArt(st.set_image);
-      if (img) head.style.backgroundImage = 'url("' + img + '")';
+      var img = safeArt(st && st.set_image), cards = artCards(st);
       clear(head);
-      if (artCards(st).length) head.appendChild(chaseStrip(st));
-      if (!img && !artCards(st).length) head.appendChild(icon('inventory'));
+      head.style.backgroundImage = img ? 'url("' + img + '")' : '';
+      if (cards.length) head.appendChild(chaseStrip(st));
+      if (!img && !cards.length) mural(head, []);
     });
     return head;
   }
@@ -739,8 +769,7 @@
   var symbols = {
     more: 'M3 6H21 M3 12H21 M3 18H21', plus: 'M4 12H20 M12 4V20',
     arrow: 'M4 12H20 M13 5 20 12 13 19', close: 'M6 6 18 18 M6 18 18 6',
-    search: 'M3 10a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M15 15 21 21',
-    seal: 'M1 4H23L12 22Z M4 6H20L12 18Z M6 10Q12 4 18 10Q12 16 6 10Z M10 10a2 2 0 1 0 4 0a2 2 0 1 0-4 0'
+    search: 'M3 10a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M15 15 21 21'
   };
   function icon(name) {
     return svg('svg', { viewBox: '0 0 24 24', class: 'glyph', 'aria-hidden': 'true' },
@@ -862,7 +891,6 @@
       nav.appendChild(a);
     });
     add(nav, action('More', 'more', function () { openJump(true); }, 'more-nav'));
-    $('.seal').appendChild(icon('seal'));
     $('#jump').prepend(icon('search'));
     $('#jump').onclick = function () { openJump(false); };
     $('#guide').prepend(icon('help'));
@@ -882,9 +910,8 @@
       if (!(e.target instanceof HTMLImageElement)) return;
       e.target.classList.add('missing-art');
       var foil = e.target.closest('.foil');
-      if (foil) foil.replaceChildren(icon('seal'));
-      var thumb = e.target.closest('.thumb');
-      if (thumb) thumb.replaceChildren(icon('inventory'));
+      if (foil) foil.remove();
+      if (e.target.closest('.thumb')) e.target.remove();
     }, true);
   }
 
@@ -938,14 +965,14 @@
   function renderHome() {
     var root = clear($('#tab-home')), stock = batches();
     var feature = batchById(S.plan.batchId || store('plan.batch')) || stock[0];
-    var art = el('div', { class: 'vault-art', 'aria-hidden': 'true' }, el('div', { class: 'rings' }, icon('seal')));
+    var art = el('div', { class: 'vault-art', 'aria-hidden': 'true' });
     var headline = el('h2', { text: stock.length ? 'Plan your next rip' : 'What did you buy?' });
     var intro = el('p', { text: stock.length ? 'See what you could earn after Whatnot fees and how often a show could lose money.' : 'Add what you paid for your Yu-Gi-Oh! packs, boxes or tins. Then compare ways to sell them on Whatnot.' });
     var buttons = el('div', { class: 'row' });
     function addBatch() { jumpTo('inventory', '#add-batch'); }
     add(buttons, stock.length ? [to('plan', 'Plan a rip', 'btn primary'), to('compare', 'Compare formats')] :
       [action('Add your first batch', 'plus', addBatch, 'btn primary'), action('Take the tour', 'help', tour)]);
-    var label = el('div', { class: 'eyebrow' }, icon('seal'), 'Yu-Gi-Oh!  /  Whatnot');
+    var label = el('div', { class: 'eyebrow' }, 'Yu-Gi-Oh!  /  Whatnot');
     var stage = el('div', { class: 'stage' }, art, el('div', { class: 'stage-text' }, label, headline, intro, buttons));
     var shortcuts = el('div', { class: 'quick-grid' });
     [['inventory','Add a batch','Record a purchase'], ['compare','Compare','Check profit and risk'],
@@ -961,7 +988,7 @@
     var log = el('div', { class: 'loading', text: 'Checking for open shows…' });
     add(shows, log);
     stock.slice(0, 4).forEach(function (b) {
-      var pic = el('div', { class: 'thumb' }, icon('inventory'));
+      var pic = el('div', { class: 'thumb' });
       loadArt(b.set_code, function (st) {
         var img = safeArt(st && st.set_image) || (artCards(st)[0] || {}).img;
         if (img) add(clear(pic), el('img', { src: img, alt: '' }));
@@ -975,15 +1002,19 @@
       el('h3', { text: 'More tools' }), el('div', { class: 'tools' }, TABS.slice(1).map(function (key) { return to(key); }))]);
     if (stock.some(function (b) { return !b.set_code; })) add(root, el('p', { class: 'help' }, 'Batches without a set code have no market prices or pull rates. ', el('a', { href: '#inventory', text: 'Review inventory' })));
     function showcase(batch) {
-      if ($('.fan', art)) $('.fan', art).remove();
-      art.dataset.code = batch && batch.set_code || '';
-      loadArt(art.dataset.code, function (st) {
-        if (!batch || art.dataset.code !== batch.set_code || !artCards(st).length) return;
+      var code = batch && batch.set_code || '';
+      if (art.dataset.code === code) return;
+      art.dataset.code = code;
+      clear(art);
+      loadArt(code, function (st) {
+        if (art.dataset.code !== code) return;
+        var cards = artCards(st);
+        mural(clear(art), cards);
+        if (!cards.length) return;
         var fan = el('div', { class: 'fan' });
-        artCards(st).slice(0, 3).forEach(function (c) {
-          add(fan, el('div', { class: 'foil' }, el('img', { src: c.img, alt: '' }), el('span', { text: shortRarity(c.rarity) || batch.set_code })));
+        cards.slice(0, 3).forEach(function (c) {
+          add(fan, el('div', { class: 'foil' }, el('img', { src: c.img, alt: '' }), el('span', { text: shortRarity(c.rarity) || code })));
         });
-        if ($('.fan', art)) $('.fan', art).remove();
         add(art, fan);
       });
     }
@@ -1084,7 +1115,7 @@
         api('DELETE', '/api/batches/' + b.id).then(function () { toast('Batch removed. Its past sessions stay in History.'); return refreshState(); })
           .then(function () { renderInventory(); }, function (e) { del.disabled = false; toast(errText(e), true); });
       };
-      list.appendChild(el('div', { class: 'card product' }, b.set_code ? artHead(b.set_code) : el('div', { class: 'art-head fallback' }, icon('inventory')), el('div', { class: 'body' },
+      list.appendChild(el('div', { class: 'card product' }, artHead(b.set_code), el('div', { class: 'body' },
         el('h3', { text: b.name || 'Batch' }), stockMeter(b),
         el('p', { class: 'muted', text: [s ? s.name : b.set_code, num(b.quantity) + ' × ' + words(b.kind || 'other').toLowerCase(), b.created ? 'added ' + when(b.created) : ''].filter(Boolean).join(' · ') }),
         el('div', { class: 'kv' },
@@ -2071,7 +2102,9 @@
     var hero = el('div', { class: 'card live-hero' }, heroBg, ui.profitLabel = el('span', { class: 'k', text: 'Profit so far' }), ui.profit, ui.vs);
     loadArt(liveSet, function (st) {
       var c = artCards(st)[0], img = c ? safeArt(c.img) : st ? safeArt(st.set_image) : null;
+      clear(heroBg);
       if (img) heroBg.style.backgroundImage = 'url("' + img + '")';
+      else mural(heroBg, []);
     });
 
     // the sale row

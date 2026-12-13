@@ -11,6 +11,9 @@ One Codex session (codex-2026-12-13-0346, 03:46–04:11 Central) reviewed the sc
 It saved a rollback branch, captured sample screens, updated the web interface and guide, and tested the portable build.
 All 289 tests passed in the project and in the zip. Run the browser checks separately to avoid test port collisions.
 
+The artwork follow-up (12:33–12:40 Central) replaced the missing-set emblem with official card art.
+Checked the desktop and phone layouts, missing images and the 1.4.1 portable build.
+
 ## 2026-12-02 to 2026-12-03: research, plan, build, two review rounds
 
 ### At a glance

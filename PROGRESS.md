@@ -12,7 +12,7 @@ the iPhone during a stream; History of real against predicted.
 - Look: Millennium Vault with Home, Help, PC sidebar, phone dock, tool search and a skippable tour (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
   booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
   real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
-- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.4.0 built and tested 2026-12-13; 1.1.1 published).
+- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.4.1 built and tested 2026-12-13; 1.1.1 published).
 - Tests: 289 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
   pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
@@ -25,7 +25,15 @@ the iPhone during a stream; History of real against predicted.
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
-### 2026-12-13: Millennium Vault interface and portable 1.4.0
+### 2026-12-13: Millennium Vault interface and portable 1.4.0 and 1.4.1
+- Artwork follow-up in 1.4.1. Home showed an outline whenever the batch lacked a set code. Replaced it with
+  official Dark Magician artwork from the existing card cache. The selected set still supplies its featured
+  cards. Inventory and Live use decorative art when set pictures are missing. Removed the geometric placeholders.
+  The preference is in CLAUDE.md. A new installation needs a connection to fetch its first pictures.
+- Tested in Edge at 320, 390, 1024 and 1680 pixels using sample stock. Checked empty stock, missing set code,
+  failed image, selected cards, Inventory and Live with no console errors. See specs/shots/vault/art-review/.
+  The live server served the v14 page and card image without a restart. The 1.4.1 zip passed the 289 tests
+  and launcher check. Rollback for the artwork alone is backup/pre-card-art-2026-12-13 at 94058ee.
 - The owner approved the design and navigation plan. Home shows stock and recent shows and can resume an open show.
   A saved session still opens directly in Live. Home and Help join all eight existing screens. The PC sidebar and
   phone menu share their destinations. Ctrl+K finds tools, batches and formats. Help lists shortcuts and reopens the tour.

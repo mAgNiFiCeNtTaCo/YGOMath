@@ -48,6 +48,9 @@ stream; History of real against predicted. The owner is not a programmer: explai
 - TCGCSV rules: custom User-Agent, check `last-updated.txt` first, 100 ms between requests, once a day per set.
 - Every fee, pull rate and price default needs a cited source and date (RESEARCH.md); unknowns say "not confirmed".
 - Patch scripts: write files as bytes (or `newline=""`): `Path.write_text` on Windows turned LF files into CRLF.
+- Artwork preference (owner, 2026-12-13). For Yu-Gi-Oh! projects, use official artwork or original fan art of
+  established characters. Use the official card art available here for banners and empty states. Avoid geometric
+  emblems and generic placeholder drawings. Keep ordinary icons for controls. Only show matching cards as product art.
 - Konami card art (art cache, `data/brand` icons, `specs/logo/`) never goes in the public repo: check `git status` before committing.
 - Pack battles, hit-or-refund and wheel games stay greyed out (Whatnot's Gambling and Card Breaks policies).
 
