@@ -4,7 +4,7 @@ Rip profit calculator for the owner's Yu-Gi-Oh! Whatnot streams: enter what the 
 see the expected profit after Whatnot's fees, its range, the chance of a loss and the break-even price; Live mode on
 the iPhone during a stream; History of real against predicted.
 
-## Where it stands (2026-12-08)
+## Where it stands (2026-12-13)
 - Built, tested and installed on the PC; a home-screen app on the iPhone. Desktop + Start menu "YGOMath" opens it in
   its own Edge app window; "Stop YGOMath" in the Start menu. PC http://127.0.0.1:5480/; phone
   https://taco.tail060b61.ts.net:5481/ through `tailscale serve` (set up 2026-12-03 with `tools\phone_setup.py`,
@@ -25,6 +25,39 @@ the iPhone during a stream; History of real against predicted.
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
+### 2026-12-13: planning a real show with the app (no code changed)
+- The owner planned a Whatnot stream: a break of Original Artwork Collection (Japanese OCG, code YAC1) and
+  something for Beyond the Brave. All numbers came from the running app's API; nothing in the code changed, so no
+  new zip. The owner's costs and results stay out of this public log.
+- **Data only:** an Original Artwork Collection batch was added to Inventory with no set code (15 packs a box, 4
+  cards a pack), so the app prices it from cost: it has no market price or pull rates for the set. The Surprise tab
+  now holds the owner's 25-pull Beyond the Brave set (24 spots of 2 packs + 1 sealed box); it replaced a set of 24
+  Glorious Victors packs.
+- **YAC1, found 2026-12-13 (not in pull_rates.json yet):** 100 cards: 25 Ultra Rares, 45 Super Rares, 30
+  MANGA-STYLE Ultra Rares; 38 also as Prismatic Secret, 10 as Grand Master Rare (Konami,
+  https://www.yugioh-card.com/japan/products/yac1/). Per box, from Japanese opening reports with small samples
+  (not confirmed): about 6 manga cards (2 mono Ultra, 2 colour Ultra, 2 Secret), about 1 Overframe, about 1
+  Prismatic Secret, an Overframe Prismatic Secret about 1 box in 4 (https://tcgpro.co.jp/media/yugioh-original-artwork-collection/,
+  https://yugioh-minor-labo.hatenablog.com/entry/open-yugioh-original-artwork-collection). Collector's and
+  Ultimate Rare versions appear in card lists; their rates are not confirmed.
+- **Advice given:** YAC1 as a rarity break of 2 boxes with 7 spots (the layout of a real sold break the owner
+  showed), one fixed price, spots assigned after the fill; thin top spots need a written fallback. Beyond the Brave
+  as an attribute break (rarity spots would often be empty in a core set) or as a Surprise Set with the box as one
+  of the pulls.
+- **Decided against:** every spot gets packs and one spot also gets a box. The Gambling policy names it ("an item
+  purchased also carries a chance at winning an additional item or prize"; read 2026-12-03). The box as its own
+  pull in a Surprise Set is the allowed form. Whatnot's help pages answered 403 on 2026-12-13, so nothing was
+  re-read. Not confirmed: whether a Surprise Set hands out items per sale or after the set fills, and whether one
+  show can hold a break and a Surprise Set.
+- **Gaps the session showed (not built):** no rarity-break format with per-rarity counts; the Surprise builder
+  works from a price to a rate, not from a fixed pool (24 packs + 1 box) to a price (prices were scanned through
+  `/api/surprise/suggest`); a set with no code gets no market price; nothing reads cards from a photo (the owner
+  asked; the Whatnot project has a camera scanner).
+- YGOMath was not running (found 2026-12-13); started with `pythonw launch.pyw --quiet`.
+- Resources 2026-12-13 03:30 (YGOMath running, not on a stream): YGOMath 1 process, CPU 0%, RAM 45 MB, ports 5480
+  5481, disk 293 MB; whole PC CPU 18% of 32 threads, RAM 23.8 of 64 GB, GPU 45%.
+- Next: after the show, type the real spot prices in so plans use them; add YAC1 to the pull rates if the owner
+  keeps selling it.
 ### 2026-12-08: Surprise tab (price a Surprise Set, build one from a starting price), download 1.3.0
 Work done 2026-12-05, saved 2026-12-08.
 - **Surprise tab** (d4d9b59; owner asked for a price for a surprise set or wheel game, broken down by what was
