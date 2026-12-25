@@ -19,6 +19,9 @@ specs/shots/
 # logo pictures (fan art and Konami card art): this PC only
 specs/logo/
 
+# local add-ons (ygomath/addons.py): this PC only
+private/
+
 # portable zip build (tools/build_portable.py)
 build/
 dist/

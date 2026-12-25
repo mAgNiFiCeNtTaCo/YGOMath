@@ -16,6 +16,8 @@ stream; History of real against predicted. The owner is not a programmer: explai
 - `ygomath/calc.py`: ALL maths (fees per order, hit model, every format, Monte Carlo, break-even, live summary).
 - `ygomath/server.py` (API + phone listener), `db.py` (SQLite), `prices.py` (TCGCSV + NewsBot read-only),
   `pullrates.py` + `pull_rates.json` (21 products), `defaults.json` (fees with source + date), `paths.py`,
+  `addons.py` (the hook for local add-ons: screens kept on this PC only in the gitignored `private/<name>/`
+  folder: routes, page files at `/addons/<name>/`, tests run by `tests/test_addons.py`; read `private/*/README.md`),
   `history.py` (TCGCSV monthly price archives -> box price per set, for Hold or sell; the maths is `calc.learn_hold`
   / `calc.hold_advice`; the format finder is `calc.find_formats`).
 - `web/`: the page (vanilla JS, no libraries); `mock.js` = canned answers for `?mock=1`. Screens: Home, Inventory, Plan,
@@ -36,7 +38,7 @@ stream; History of real against predicted. The owner is not a programmer: explai
 ## Commands
 - Start / stop: Desktop "YGOMath" (or `pythonw launch.pyw`), Start menu "Stop YGOMath" (`pythonw launch.pyw --stop`),
   after code changes `pythonw launch.pyw --restart` (ask the owner first: it may be in use on a stream).
-- Tests: `python -m unittest discover -s tests` (289, no internet); `python tests\e2e_check.py` (real server on port
+- Tests: `python -m unittest discover -s tests` (306 on this PC with its local add-on, no internet); `python tests\e2e_check.py` (real server on port
   5487, throwaway data folder, screenshots to `specs/shots/e2e-*.png`).
 - PC http://127.0.0.1:5480/, phone at https://<MagicDNS name>:5481/ through `tailscale serve` (listener on 127.0.0.1:5481). Test ports 5482-5489.
 
@@ -52,6 +54,9 @@ stream; History of real against predicted. The owner is not a programmer: explai
   established characters. Use the official card art available here for banners and empty states. Avoid geometric
   emblems and generic placeholder drawings. Keep ordinary icons for controls. Only show matching cards as product art.
 - Konami card art (art cache, `data/brand` icons, `specs/logo/`) never goes in the public repo: check `git status` before committing.
+- Nothing from `private/` goes public (the owner's choice, 2026-12-24): never commit it, never put it in the zip,
+  never name what it holds in a public file (README, HOW_TO_USE, PROGRESS, CONTRACT, code, tests). Shared files only
+  get general hooks. An add-on never imports `ygomath.server` (started with -m it is `__main__`): use `handler.kit`.
 - Pack battles, hit-or-refund and wheel games stay greyed out (Whatnot's Gambling and Card Breaks policies).
 
 ## On /save-progress

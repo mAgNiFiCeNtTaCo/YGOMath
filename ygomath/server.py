@@ -45,7 +45,7 @@ from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, db, history, paths, prices, pullrates
+from . import __version__, addons, db, history, paths, prices, pullrates
 
 PORT = 5480
 PHONE_PORT = 5481
@@ -1719,6 +1719,7 @@ ID = r"(\d{1,9})"
 ROUTES = [
     # method, path pattern, handler name, PC only?
     ("GET", r"/api/ping", "api_ping", False),
+    ("GET", r"/api/addons", "api_addons", False),
     ("GET", r"/api/state", "api_state", False),
     ("POST", r"/api/batches", "api_batch_add", False),
     ("PUT", r"/api/batches/" + ID, "api_batch_change", False),
@@ -1857,6 +1858,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_text(404, "Not found")
         self._send(200, full.read_bytes(), TYPES[ext], cache="no-cache")
 
+    def serve_addon(self, path):
+        """A page file of a local add-on (ygomath/addons.py). The PC page only."""
+        full = None if self.phone else addons.web_file(path)
+        if full is None or full.suffix.lower() not in TYPES:
+            return self.send_text(404, "Not found")
+        self._send(200, full.read_bytes(), TYPES[full.suffix.lower()], cache="no-cache")
+
     def serve_art(self, name):
         """A saved card picture (<data>/art/img). The name never changes its picture, so phones may keep it a week."""
         full = self.app.art.file(name) if self.app.art else None
@@ -1880,6 +1888,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self.handle_request("DELETE")
 
+    def do_PATCH(self):
+        self.handle_request("PATCH")
+
     def gate(self, method, path):
         """Phone only: the PIN wall. True = carry on."""
         return True
@@ -1902,6 +1913,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.serve_web("login.html")
                 if path.startswith("/art/"):
                     return self.serve_art(path[5:])
+                if path.startswith("/addons/"):
+                    return self.serve_addon(path)
                 return self.serve_web(path.lstrip("/"))
             self.api(method, path)
         except (ConnectionError, TimeoutError):
@@ -1914,6 +1927,39 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
 
     # -- the API ---------------------------------------------------------------------------
+    def read_body(self, limit):
+        """The raw body of a request, for a local add-on that takes a file. Refuses more than `limit` bytes."""
+        if self.headers.get("Transfer-Encoding"):
+            raise BadInput("Send a plain body with a length.")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise BadInput("Bad length.")
+        if n < 0 or n > limit:
+            raise BadInput("That is too big.")
+        return self.rfile.read(n) if n else b""
+
+    @property
+    def kit(self):
+        """This module, for a local add-on's route: kit.Reply, kit.BadInput, kit.NotFound, kit.load_fees... An add-on
+        must not import ygomath.server itself: started with -m, this module is __main__ and a second copy would have
+        other classes."""
+        return sys.modules[__name__]
+
+    def addon(self, func, hit):
+        """Run a local add-on's route (ygomath/addons.py): plain data goes out as JSON, a Reply as it is."""
+        try:
+            answer = func(self, *hit.groups())
+        except BadInput as e:
+            return self.send_json(400, {"error": str(e)})
+        except NotFound as e:
+            return self.send_json(404, {"error": str(e)})
+        if not isinstance(answer, Reply):
+            return self.send_json(200, answer)
+        if answer.body is not None:
+            return self._send(answer.code, answer.body, answer.ctype, answer.headers)
+        self.send_json(answer.code, answer.obj, answer.headers)
+
     def read_json(self):
         if self.headers.get("Transfer-Encoding"):
             raise BadInput("Send a plain body with a length.")
@@ -1953,6 +1999,11 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             found = (name, pc_only, hit)
             break
+        if found is None and not self.phone:
+            for m, pattern, func in addons.routes(log=self.app.log):
+                hit = pattern.fullmatch(path)
+                if hit and m == method:
+                    return self.addon(func, hit)
         if found is None or (found[1] and self.phone) or (found[0] in ("api_login", "api_logout") and not self.phone):
             return self.send_json(405 if other_method and found is None else 404, {"error": "Not found"})
         name, _pc, hit = found
@@ -1996,6 +2047,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_ping(self, con, data):
         return {"app": SERVER_NAME, "version": __version__}
+
+    def api_addons(self, con, data):
+        return {"addons": [] if self.phone else addons.pages()}
 
     def api_state(self, con, data):
         return state(self.app, con, self.phone)

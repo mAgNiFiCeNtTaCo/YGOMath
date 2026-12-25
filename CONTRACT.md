@@ -257,6 +257,17 @@ purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4
   fees today" button; price list with dates and manual entry; pull rates per set with source/confirmed flags.
 - Read the `dataviz` skill before drawing the chart.
 
+## Added 2026-12-24: local add-ons
+- `ygomath/addons.py` loads what is in `private/<name>/` next to the app (gitignored, never in the zip): `routes.py`
+  with `ROUTES = [(method, pattern, func)]` (pattern starts with `/api/`; `func(handler, *groups)` returns data or
+  `handler.kit.Reply`; `handler.kit` is the running server module, never import `ygomath.server` in an add-on;
+  `handler.read_body(limit)` gives a raw body), `web/page.js` (a module that calls `window.YGOMathAddon({name, title,
+  icon, before, show(section, kit)})`), `web/page.css`, `tests/test_*.py` (run by `tests/test_addons.py`).
+- `GET /api/addons` -> {addons: [{name, script, style}]} (the phone gets none). `/addons/<name>/<file>` serves the
+  add-on's `web/` folder, PC only. Add-on routes are tried after the app's own and are PC only. The server now takes
+  PATCH too (same origin check as every changing request). Alt + 1 to 9 stay on the built-in screens.
+- A copy without `private/` has no add-ons and behaves as before.
+
 ## Added 2026-12-04: Pulls tab
 - Schema 2 adds table `pulls` (id, set_code, number, name, rarity, bulk 0/1, qty, own_price_cents, price_seen_cents,
   added, updated; unique on set_code + number + rarity + name + bulk: adding the same card again adds to its qty).

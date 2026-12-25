@@ -156,7 +156,7 @@ def files_with_builder_marks(folder, marks=None):
     return found
 
 
-FORBIDDEN = re.compile(r"(^|/)(data|specs|research|tests|build|dist|\.git)(/|$)|phone\.json$|\.db$|__pycache__|\.pyc$",
+FORBIDDEN = re.compile(r"(^|/)(data|specs|research|tests|build|dist|private|\.git)(/|$)|phone\.json$|\.db$|__pycache__|\.pyc$",
                        re.I)
 
 

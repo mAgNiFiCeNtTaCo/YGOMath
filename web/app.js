@@ -6,6 +6,7 @@
 
   var MOCK = /[?&]mock=1/.test(location.search);
   var TABS = ['home', 'inventory', 'plan', 'compare', 'surprise', 'live', 'pulls', 'history', 'settings', 'help'];
+  var KEYS = TABS.slice(0, 9);   // Alt + 1 to 9: the built-in screens, whatever a local add-on adds
   var S = {
     state: null, tab: null,
     plan: { batchId: null, formatId: null, form: null, result: null },
@@ -900,7 +901,7 @@
       var editing = e.target.matches('input,select,textarea,[contenteditable]');
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openJump(false); }
       else if (e.ctrlKey && e.key === 'Enter' && S.tab === 'plan' && $('#calculate')) { e.preventDefault(); $('#calculate').click(); }
-      else if (!editing && e.altKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); go(TABS[+e.key - 1]); }
+      else if (!editing && e.altKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); go(KEYS[+e.key - 1]); }
       else if (!editing && e.key === '?') { e.preventDefault(); go('help'); }
     });
     function pauseEffects() { document.body.classList.toggle('paused', document.hidden); }
@@ -944,7 +945,7 @@
     });
     var shortcuts = el('div', { class: 'card' }, el('h3', { text: 'Keyboard shortcuts' }));
     [['Ctrl + K','Find a tool or batch'], ['Ctrl + Enter','Work out a plan'], ['?','Open Help'], ['Esc','Close a dialog']]
-      .concat(TABS.slice(0,9).map(function (t,i) { return ['Alt + ' + (i+1), pages[t][0]]; }))
+      .concat(KEYS.map(function (t,i) { return ['Alt + ' + (i+1), pages[t][0]]; }))
       .forEach(function (pair) { add(shortcuts, el('div', { class: 'key-row' }, pair[1], el('kbd', { text: pair[0] }))); });
     add(root, [guide, el('div', { class: 'help-grid' }, el('div', { class: 'card' },
       el('h3', { text: 'Reading a result' }),
@@ -2917,6 +2918,38 @@
 
   var RENDER = { home: renderHome, help: renderHelp, surprise: renderSurprise, inventory: function () { renderInventory(); }, plan: renderPlan, compare: renderCompare, live: renderLive, pulls: renderPulls, history: renderHistory, settings: renderSettings };
 
+  /* ---------- local add-ons ---------- */
+  // Screens kept on this PC only (the server's add-on hook). A copy without any shows none; the phone never does.
+  // An add-on's page.js is a module that calls window.YGOMathAddon({name, title, icon, before, show(section, kit)}).
+  var addonDefs = [];
+  window.YGOMathAddon = function (def) { if (def && typeof def.show === 'function') addonDefs.push(def); };
+  function loadAddons() {
+    if (MOCK) return Promise.resolve();
+    return api('GET', '/api/addons').then(function (res) {
+      return Promise.all(((res && res.addons) || []).map(function (a) {
+        return new Promise(function (done) {
+          if (a.style) document.head.appendChild(el('link', { rel: 'stylesheet', href: a.style }));
+          var sc = document.createElement('script');
+          sc.type = 'module';
+          sc.src = a.script;
+          sc.onload = sc.onerror = done;
+          document.head.appendChild(sc);
+          setTimeout(done, 4000);
+        });
+      }));
+    }).then(function () {
+      addonDefs.forEach(function (d) {
+        var key = String(d.name || ''), at = TABS.indexOf(d.before);
+        if (!/^[a-z][a-z0-9_]{0,30}$/.test(key) || TABS.indexOf(key) >= 0) return;
+        TABS.splice(at < 0 ? TABS.indexOf('help') : at, 0, key);
+        pages[key] = [String(d.title || key), String(d.icon || pages.help[1])];
+        var section = el('section', { id: 'tab-' + key, class: 'tab', hidden: true });
+        $('#main').insertBefore(section, $('#boot'));
+        RENDER[key] = function () { d.show(section, { toast: toast, go: go }); };
+      });
+    }, function () { /* the app works without them */ });
+  }
+
   /* ---------- start ---------- */
   function boot() {
     window.addEventListener('hashchange', function () { showTab(location.hash.slice(1)); });
@@ -2937,7 +2970,7 @@
         document.addEventListener('visibilitychange', function () { if (!document.hidden) reg.update().catch(function () {}); });
       }).catch(function () { /* the app works without it */ });
     }
-    refreshState().then(function () {
+    refreshState().then(loadAddons).then(function () {
       $('#boot').hidden = true;
       var want = location.hash.slice(1);
       if (!want && store('live.id') != null) want = 'live';
