@@ -4,7 +4,7 @@ Rip profit calculator for the owner's Yu-Gi-Oh! Whatnot streams: enter what the 
 see the expected profit after Whatnot's fees, its range, the chance of a loss and the break-even price; Live mode on
 the iPhone during a stream; History of real against predicted.
 
-## Where it stands (2026-12-13)
+## Where it stands (2026-12-24)
 - Built, tested and installed on the PC; a home-screen app on the iPhone. Desktop + Start menu "YGOMath" opens it in
   its own Edge app window; "Stop YGOMath" in the Start menu. PC http://127.0.0.1:5480/; phone
   https://taco.tail060b61.ts.net:5481/ through `tailscale serve` (set up 2026-12-03 with `tools\phone_setup.py`,
@@ -12,8 +12,8 @@ the iPhone during a stream; History of real against predicted.
 - Look: Millennium Vault with Home, Help, PC sidebar, phone dock, tool search and a skippable tour (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
   booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
   real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
-- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.4.1 built and tested 2026-12-13; 1.1.1 published).
-- Tests: 289 pass (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
+- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.5.0 built and tested 2026-12-24; 1.1.1 published).
+- Tests: 294 pass in a download copy, 306 on this PC with its local add-on (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
   pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
   attribute / type / archetype break, giveaways, rip and sell singles, sell sealed, bundles / mixed lots; pack
@@ -25,6 +25,37 @@ the iPhone during a stream; History of real against predicted.
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
+### 2026-12-24: local add-ons (screens kept on this PC only), download 1.5.0
+- **Why:** the owner asked for a feature of another of their apps inside YGOMath, kept on this PC only (asked
+  2026-12-24: never on GitHub, never in the download). So the shared files got a general hook and nothing else;
+  what the add-on is stays out of every public file. Its own notes are in `private/*/README.md` on this PC.
+- **The hook** (f1c0233): `ygomath/addons.py` loads `private/<name>/` (gitignored): `routes.py`, page files served
+  at `/addons/<name>/`, `tests/`. `GET /api/addons`; add-on routes are tried after the app's own, PC only; the server
+  takes PATCH; `handler.kit` and `handler.read_body` for add-on routes. The page loads each add-on's module script
+  and adds its screen to the navigation; Alt + 1 to 9 stay on the built-in screens. Page shell v15.
+- **Bug found while testing:** the add-on imported `ygomath.server`, but the app is started with `-m`, so the
+  running module is `__main__` and the import made a second copy with other `Reply` / `NotFound` classes: every
+  add-on answer came out as error 500. Add-ons now get the running module as `handler.kit`.
+- **Never public:** `.gitignore` has `private/`; `tools/build_portable.py` refuses a `private/` folder; the
+  add-on's own tests fail if a public file names it or git would take it. A copy without `private/` has no add-ons
+  and behaves as before.
+- **Decided against:** a second, separate copy of the feature in YGOMath. The add-on passes requests on to the app
+  that owns the data, so there is one set of data and nothing to keep in step; that app must be running.
+- Tests 289 -> 294 (`tests/test_addons.py` 5), 306 with the add-on's 12. The zip's own run skips one check (a
+  download has no ignore file or zip builder): the first build failed on it, cause found, rebuilt.
+- Version 1.5.0: `dist/YGOMath-1.5.0.zip` (12.7 MB) built and tested unpacked (294 tests with the bundled Python,
+  launcher on a test port), SHA-256 05384726c8923bfaa79d1c2a55c84357b22b6da2f19497d97efce4589fe03438. Not
+  published (the owner's call).
+- YGOMath restarted with the owner's OK 2026-12-24 20:39 (it runs the new code; it shows 1.4.1 until its next
+  start, because the version was bumped after it).
+- The push of f1c0233 also took up the two 2026-12-13 saves made in the Codex window (94058ee, e560530), which had
+  not been pushed; checked first: no pictures, no home paths.
+- Codex CLI on this PC: its start-up update failed with EBUSY while other Codex windows held `codex.exe`; with all
+  of them closed (owner's OK) `npm install -g @openai/codex` took it from 0.179.0 to 0.180.0.
+- Resources 2026-12-24 20:43 (YGOMath and the other app running, not on a stream): YGOMath 1 process, CPU 0%, RAM
+  35 MB, ports 5480 5481, disk 364 MB; whole PC CPU 24% of 32 threads, RAM 30.4 of 64 GB, GPU 17%.
+- Next: the owner tries the new screen's buttons on a draft before a show (only read-only checks were made on the
+  real data); publish 1.5.0 if wanted.
 ### 2026-12-13: Millennium Vault interface and portable 1.4.0 and 1.4.1
 - Artwork follow-up in 1.4.1. Home showed an outline whenever the batch lacked a set code. Replaced it with
   official Dark Magician artwork from the existing card cache. The selected set still supplies its featured

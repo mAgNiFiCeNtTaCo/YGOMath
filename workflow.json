@@ -3,6 +3,32 @@
  "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
  "runs": [
   {
+   "title": "Local add-ons: screens kept on this PC only, download 1.5.0",
+   "date": "2026-12-24",
+   "summary": "One session added a general hook for add-ons that live in a gitignored private folder, and a private add-on on the owner's PC; 294 public tests, 306 with the add-on; 1.5.0 zip built.",
+   "stages": [
+    {
+     "name": "Build",
+     "kind": "solo",
+     "sessions": [
+      {
+       "id": "478f7494",
+       "role": "Builder",
+       "start": "2026-12-24T20:10",
+       "end": "2026-12-24T20:45",
+       "did": "ygomath/addons.py, server and page hooks, zip and ignore guards, hook tests; a private add-on with its own tests; 1.5.0 zip",
+       "outcome": "done",
+       "files": 11
+      }
+     ]
+    }
+   ],
+   "lessons": [
+    "Started with -m, the server module is __main__: an add-on that imported it by name got a second copy with other classes, and every answer became error 500.",
+    "A test that reads project files (.gitignore, the zip builder) failed inside the unpacked download: it now skips there."
+   ]
+  },
+  {
    "title": "Official artwork for Home, Inventory and Live",
    "date": "2026-12-13",
    "summary": "Replaced the missing-set emblem with official card artwork and verified the portable 1.4.1 build.",

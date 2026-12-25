@@ -60,6 +60,8 @@ class Hook(unittest.TestCase):
         self.assertIn("broken", said[0])
 
     def test_private_folder_never_ships(self):
+        if not (ROOT / ".gitignore").is_file() or not (ROOT / "tools" / "build_portable.py").is_file():
+            self.skipTest("a download has no ignore file or zip builder to check")
         self.assertIn("private/", (ROOT / ".gitignore").read_text(encoding="utf-8").split())
         sys.path.insert(0, str(ROOT / "tools"))
         import build_portable
