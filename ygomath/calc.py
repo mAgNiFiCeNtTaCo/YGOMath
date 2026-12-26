@@ -3386,3 +3386,408 @@ def tune_prices(sale_prices_cents, market_pack_cents=None):
             ratio = (typical * 10000 + market // 2) // market
     return {"low_cents": at(0.1), "typical_cents": typical, "high_cents": at(0.9), "n": n,
             "ratio_bps": ratio, "reason": None}
+
+
+# --------------------------------------------------------------------------- Party Purchase (tiers of rewards)
+
+PARTY_HELP_URL = "https://help.whatnot.com/hc/en-us/articles/47808284488973-How-Party-Purchase-works"
+PARTY_TERMS_URL = "https://help.whatnot.com/hc/en-us/articles/47940655712141"
+PARTY_MAX_ITEMS = 20              # different Buy It Now items in one party
+PARTY_MAX_TIERS = 12
+PARTY_MAX_SALES = 2000
+PARTY_KINDS = ("percent", "dollars", "coupon", "giveaway")
+PARTY_RULES = ("later", "all")    # who gets a discount: purchases after it unlocks / every party purchase
+PARTY_DEFAULTS = {"discount_rule": "later", "sales_per_buyer": 1.0, "coupon_use_bps": 10000,
+                  "giveaway_ships_alone": True, "target_bps": 3000, "give_back_bps": 2500, "goal": None}
+PARTY_NOTES = [
+    "Party Purchase is a Whatnot beta for selected sellers. Whatnot's help pages would not open on 2026-12-24, so "
+    "what is here comes from search summaries of them and from your account of Whatnot's seller video.",
+    "A purchase goes through even when no reward unlocks, and discounts do not add together: the biggest one "
+    "unlocked counts.",
+    "Not confirmed: whether a discount also goes to buyers who bought before it unlocked. Both cases are worked out.",
+    "Not confirmed: who pays for a discount or a coupon. It is counted as yours, and fees are counted on the lower price.",
+    "A giveaway costs you the prize and its shipping label, as any giveaway does.",
+]
+
+
+def party_settings(raw=None):
+    s = dict(PARTY_DEFAULTS)
+    for k, v in (raw or {}).items():
+        if k in s and v is not None:
+            s[k] = v
+    if s["discount_rule"] not in PARTY_RULES:
+        raise ValidationError("Pick who gets a discount: later purchases, or every party purchase.", "discount_rule")
+    s["sales_per_buyer"] = _decimal(s["sales_per_buyer"], "Purchases per buyer", "sales_per_buyer")
+    s["coupon_use_bps"] = _bps(s["coupon_use_bps"], "Share of coupons used", "coupon_use_bps")
+    s["giveaway_ships_alone"] = bool(s["giveaway_ships_alone"])
+    for key, label in (("target_bps", "Profit you want"), ("give_back_bps", "Share of the profit to give back")):
+        t = s[key]
+        if isinstance(t, bool) or not isinstance(t, int) or not 0 <= t <= 100_000:
+            raise ValidationError(f"{label} must be a percentage from 0 up.", key)
+    if s["give_back_bps"] > 10000:
+        raise ValidationError("You can give back 100% of the profit at most.", "give_back_bps")
+    if s["goal"] is not None:
+        s["goal"] = _count(s["goal"], "Sales you hope for", "goal", minimum=2, maximum=PARTY_MAX_SALES)
+    return s
+
+
+def party_items(items, need_price=True):
+    if not isinstance(items, (list, tuple)):
+        raise ValidationError("The party's items must be a list.", "items")
+    if len(items) > PARTY_MAX_ITEMS:
+        raise ValidationError(f"A party can hold {PARTY_MAX_ITEMS} different items at most.", "items")
+    out = []
+    for i, it in enumerate(items):
+        if not isinstance(it, dict):
+            raise ValidationError("Each item needs a name, how many, what you paid and its price.", "items")
+        name = it.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValidationError(f"Item {i + 1} needs a name.", "items")
+        name = " ".join(name.split())[:120]
+        qty = _count(it.get("qty", 1), f"How many of {name}", "items", minimum=1, maximum=PARTY_MAX_SALES)
+        paid = _cents(it.get("paid_cents"), f"What you paid for {name}", "items")
+        price = it.get("price_cents")
+        if price is None and not need_price:
+            pass
+        else:
+            price = _cents(price, f"Buy It Now price of {name}", "items", minimum=1)
+        out.append({"name": name, "qty": qty, "paid_cents": paid, "price_cents": price})
+    if sum(x["qty"] for x in out) > PARTY_MAX_SALES:
+        raise ValidationError(f"A party can hold {PARTY_MAX_SALES:,} items at most.", "items")
+    return out
+
+
+def party_tiers(tiers):
+    """Rewards in the order they unlock: [{"at": sales, "kind", "bps" | "cents" | ("name", "cost_cents")}]."""
+    if not isinstance(tiers, (list, tuple)):
+        raise ValidationError("The rewards must be a list.", "tiers")
+    if len(tiers) > PARTY_MAX_TIERS:
+        raise ValidationError(f"A party can hold {PARTY_MAX_TIERS} rewards at most.", "tiers")
+    out = []
+    for i, t in enumerate(tiers):
+        if not isinstance(t, dict) or t.get("kind") not in PARTY_KINDS:
+            raise ValidationError(f"Reward {i + 1} must be a percent off, dollars off, a coupon or a giveaway.", "tiers")
+        at = _count(t.get("at"), f"Sales that unlock reward {i + 1}", "tiers", minimum=1, maximum=PARTY_MAX_SALES)
+        row = {"at": at, "kind": t["kind"], "bps": None, "cents": None, "name": None, "cost_cents": None}
+        if t["kind"] == "percent":
+            row["bps"] = _bps(t.get("bps"), f"Reward {i + 1}'s percent off", "tiers")
+            if not 1 <= row["bps"] <= 9000:
+                raise ValidationError(f"Reward {i + 1}'s percent off must be between 0.01% and 90%.", "tiers")
+            row["label"] = f"{_pct_text(row['bps'])} off"
+        elif t["kind"] in ("dollars", "coupon"):
+            row["cents"] = _cents(t.get("cents"), f"Reward {i + 1}'s amount", "tiers", minimum=1)
+            row["label"] = f"{fmt_money(row['cents'])} off" if t["kind"] == "dollars" else f"{fmt_money(row['cents'])} coupon"
+        else:
+            name = t.get("name")
+            name = " ".join(name.split())[:120] if isinstance(name, str) and name.strip() else "Giveaway"
+            row["name"] = name
+            row["cost_cents"] = _cents(t.get("cost_cents"), f"What the prize of reward {i + 1} cost you", "tiers")
+            row["label"] = f"Giveaway: {name}"
+        out.append(row)
+    out.sort(key=lambda r: r["at"])
+    for a, b in zip(out, out[1:]):
+        if a["at"] == b["at"]:
+            raise ValidationError(f"Two rewards unlock at {a['at']} sales. Give each its own number.", "tiers")
+    return out
+
+
+def party_stream_rewards(tiers):
+    """The rewards as the stream overlay's party scene shows them: [{"at", "kind", "label", "sub"}] (a short
+    name in capitals, and for a giveaway the prize as the small line). No costs: nothing here is private."""
+    out = []
+    for r in party_tiers(tiers):
+        sub = ""
+        if r["kind"] == "percent":
+            label = f"{_pct_text(r['bps'])} OFF"
+        elif r["kind"] == "dollars":
+            label = f"{fmt_money(r['cents'])} OFF"
+        elif r["kind"] == "coupon":
+            label = f"{fmt_money(r['cents'])} COUPON"
+        else:
+            label, sub = "GIVEAWAY", ("" if r["name"] == "Giveaway" else r["name"][:48])
+        out.append({"at": r["at"], "kind": r["kind"], "label": label[:24], "sub": sub})
+    return out
+
+
+def _pct_text(bps):
+    return (f"{bps // 100}%" if bps % 100 == 0 else f"{bps / 100:.2f}".rstrip("0").rstrip(".") + "%")
+
+
+def _party_price(price, tiers_open):
+    """The price a buyer pays with these discount rewards unlocked: the biggest one counts, never under 1 cent."""
+    best = price
+    for t in tiers_open:
+        if t["kind"] == "percent":
+            p = price - int(math.floor(price * t["bps"] / 10000 + 0.5))
+        elif t["kind"] == "dollars":
+            p = price - t["cents"]
+        else:
+            continue
+        best = min(best, max(1, p))
+    return best
+
+
+def _party_curves(rows, tiers, f, s, scale_bps=10000):
+    """Profit if the party stops after n sales, for n = 0..N, under both discount rules.
+    Sales are an even blend of the items on offer (each weighted by how many there are)."""
+    rc = lambda x: int(math.floor(x + 0.5))  # noqa: E731
+    total = sum(x["qty"] for x in rows)
+    n_max = min(total, PARTY_MAX_SALES)
+    per_buyer = s["sales_per_buyer"]
+    ship_each = (f.seller_shipping_cents + f.supplies_cents) / per_buyer
+    cost_each = sum(x["qty"] * x["paid_cents"] for x in rows) / total
+    prices = [max(1, rc(x["price_cents"] * scale_bps / 10000)) for x in rows]
+
+    def net_state(k):                    # one average sale with rewards 0..k-1 unlocked, before rewards' own cost
+        open_ = tiers[:k]
+        take = 0.0
+        for x, p in zip(rows, prices):
+            q = _party_price(p, open_)
+            take += x["qty"] * (q - _avg_order_fees(q, f, per_buyer))
+        return take / total - ship_each - cost_each
+
+    nets = [net_state(k) for k in range(len(tiers) + 1)]
+    label = f.giveaway_label_cents if s["giveaway_ships_alone"] else 0
+
+    def rewards(n, k):                   # what the k rewards unlocked by n sales cost on top of any discount
+        out = 0.0
+        for t in tiers[:k]:
+            if t["kind"] == "giveaway":
+                out += t["cost_cents"] + label
+            elif t["kind"] == "coupon":
+                out += t["cents"] * s["coupon_use_bps"] / 10000 * n / per_buyer
+        return out
+
+    later, every, unlocked, extra = [0], [0], [0], [0]
+    run = 0.0
+    for n in range(1, n_max + 1):
+        before = sum(1 for t in tiers if t["at"] < n)        # unlocked before this purchase
+        k = sum(1 for t in tiers if t["at"] <= n)            # unlocked once it is made
+        run += nets[before]
+        r = rewards(n, k)
+        later.append(rc(run - r))
+        every.append(rc(n * nets[k] - r))
+        unlocked.append(k)
+        extra.append(rc(r))
+    return {"later": later, "all": every, "unlocked": unlocked, "rewards": extra, "prices": prices, "nets": nets}
+
+
+def _loss_ranges(curve):
+    out, start = [], None
+    for n in range(1, len(curve)):
+        if curve[n] < 0 and start is None:
+            start = n
+        if curve[n] >= 0 and start is not None:
+            out.append([start, n - 1])
+            start = None
+    if start is not None:
+        out.append([start, len(curve) - 1])
+    return out
+
+
+def _party_side(curve):
+    n_max = len(curve) - 1
+    worst = min(range(1, n_max + 1), key=lambda n: (curve[n], n))
+    best = max(range(1, n_max + 1), key=lambda n: (curve[n], -n))
+    return {"full_cents": curve[n_max], "worst_cents": curve[worst], "worst_at": worst, "best_cents": curve[best],
+            "best_at": best, "loss_ranges": _loss_ranges(curve),
+            "loss_stops": sum(1 for n in range(1, n_max + 1) if curve[n] < 0)}
+
+
+def party_plan(items, tiers, fees, settings=None):
+    """A Party Purchase from what it costs you: Buy It Now items, and rewards that unlock as the sales add up.
+
+    items: [{"name", "qty", "paid_cents" (each), "price_cents" (Buy It Now)}]; tiers: see party_tiers.
+    The result is the profit after Whatnot's fees if the party stops at any number of sales. It is exact for the
+    sales it assumes; what is not known is where the party stops, so the range runs over every stopping point and
+    `loss_ranges` says which ones lose money. Nothing here is a forecast of how many will buy.
+    """
+    f = _fees(fees)
+    s = party_settings(settings)
+    rows = party_items(items)
+    trs = party_tiers(tiers)
+    out = {"settings": s, "notes": list(PARTY_NOTES), "help_url": PARTY_HELP_URL, "terms_url": PARTY_TERMS_URL,
+           "warnings": [], "items": rows, "tiers": trs}
+    total = sum(x["qty"] for x in rows)
+    out["sales_max"] = min(total, PARTY_MAX_SALES)
+    if not rows:
+        out.update({"text": "Add what you will sell in the party to see the numbers.", "stops": [], "curve": None})
+        return out
+    c = _party_curves(rows, trs, f, s)
+    n_max = out["sales_max"]
+    rule, other = s["discount_rule"], ("all" if s["discount_rule"] == "later" else "later")
+    rc = lambda x: int(math.floor(x + 0.5))  # noqa: E731
+    out["per_sale"] = {"price_cents": rc(sum(x["qty"] * x["price_cents"] for x in rows) / total),
+                       "cost_cents": rc(sum(x["qty"] * x["paid_cents"] for x in rows) / total),
+                       "profit_cents": rc(c["nets"][0]),
+                       "profit_all_unlocked_cents": rc(c["nets"][-1])}
+    marks = {1, n_max}
+    for t in trs:
+        if t["at"] <= n_max:
+            marks.update({t["at"], max(1, t["at"] - 1)})
+    out["stops"] = [{"sales": n, "unlocked": c["unlocked"][n], "rewards_cents": c["rewards"][n],
+                     "profit_cents": c[rule][n], "profit_other_cents": c[other][n],
+                     "tier": next((i for i, t in enumerate(trs) if t["at"] == n), None)} for n in sorted(marks)]
+    step = max(1, (n_max + 199) // 200)
+    out["curve"] = {"step": step, "sales": list(range(0, n_max + 1, step)), "profit_cents": c[rule][::step],
+                    "profit_other_cents": c[other][::step]}
+    out["rule"], out["other_rule"] = rule, other
+    out["result"], out["result_other"] = _party_side(c[rule]), _party_side(c[other])
+    no_rewards = _party_curves(rows, [], f, s)["later"][n_max]
+    out["no_rewards_full_cents"] = no_rewards
+    out["rewards_cost_full_cents"] = no_rewards - c[rule][n_max]
+    out["give_back_bps"] = (int(math.floor(10000 * (no_rewards - c[rule][n_max]) / no_rewards + 0.5))
+                            if no_rewards > 0 else None)
+
+    def lowest_scale(ok):
+        """Lowest share of your prices (basis points) that passes. Fees are rounded one by one, so the result can dip
+        as prices rise: after bisection the steps just below are checked too."""
+        if ok(1):
+            return 1
+        hi = 10000
+        while not ok(hi):
+            hi *= 2
+            if hi > 2_560_000:
+                return None
+        lo = 1
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if ok(mid):
+                hi = mid
+            else:
+                lo = mid
+        best = hi
+        for q in range(hi - 1, max(1, hi - BREAK_EVEN_SCAN_MAX) - 1, -1):
+            if ok(q):
+                best = q
+        return best
+
+    worse = lambda cv: [min(a, b) for a, b in zip(cv["later"], cv["all"])]  # noqa: E731
+    be = lowest_scale(lambda b: worse(_party_curves(rows, trs, f, s, b))[n_max] >= 0)
+    safe = lowest_scale(lambda b: min(worse(_party_curves(rows, trs, f, s, b))[1:]) >= 0)
+    price_at = lambda b: None if b is None else [max(1, rc(x["price_cents"] * b / 10000)) for x in rows]  # noqa: E731
+    out["break_even"] = {"bps": be, "prices_cents": price_at(be), "safe_bps": safe, "safe_prices_cents": price_at(safe)}
+
+    unreachable = [t for t in trs if t["at"] > n_max]
+    w = out["warnings"]
+    if unreachable:
+        w.append(f"{len(unreachable)} reward{'s' if len(unreachable) != 1 else ''} can't unlock: only {n_max:,} "
+                 f"item{'s are' if n_max != 1 else ' is'} on offer.")
+    res, res_o = out["result"], out["result_other"]
+    if c["nets"][0] <= 0:
+        w.append("Each sale loses money before any reward. Raise the prices first.")
+    if res["loss_ranges"]:
+        a, b = res["loss_ranges"][0]
+        w.append(f"You lose money if the party stops at {a:,}" + (f" to {b:,}" if b != a else "") + " sales"
+                 + (" (and in other stretches below)." if len(res["loss_ranges"]) > 1 else "."))
+    if res_o["full_cents"] < 0 <= res["full_cents"]:
+        w.append("If Whatnot gives the discount to every party purchase, the full party loses "
+                 f"{fmt_money(-res_o['full_cents'])}.")
+    if out["give_back_bps"] is not None and out["give_back_bps"] > 5000:
+        w.append(f"The rewards give away {_pct_text(out['give_back_bps'])} of what the party would earn without them.")
+    words = {"later": "a discount only on purchases after it unlocks", "all": "a discount on every party purchase"}
+    if res["full_cents"] >= 0:
+        out["text"] = (f"With all {n_max:,} sold, the party brings {fmt_money(res['full_cents'])} after Whatnot's fees "
+                       f"and the rewards ({words[rule]}). Stopping early can do worse: the lowest point is "
+                       f"{fmt_money(res['worst_cents'])} at {res['worst_at']:,} sale{'s' if res['worst_at'] != 1 else ''}. "
+                       "How many will buy is not something this can tell you.")
+    else:
+        out["text"] = (f"With all {n_max:,} sold, the party loses {fmt_money(-res['full_cents'])} after Whatnot's fees "
+                       f"and the rewards ({words[rule]}).")
+    return out
+
+
+def party_suggest(items, prizes, fees, settings=None):
+    """Prices and a ladder of rewards for a party, from what you have.
+
+    items: as party_items, price optional (a missing price becomes the lowest whole dollar that reaches the profit
+    you want, settings["target_bps"] of the item's cost). prizes: [{"name", "cost_cents"}] you could give away.
+    The rewards may cost up to settings["give_back_bps"] of what the party would earn with none, counted at
+    settings["goal"] sales (default: 30, or everything on offer if that is fewer). The first reward is set early, and
+    no giveaway costs more than the party earned since the reward before it.
+    """
+    f = _fees(fees)
+    s = party_settings(settings)
+    rows = party_items(items, need_price=False)
+    if not rows:
+        raise ValidationError("Add what you will sell in the party first.", "items")
+    if not isinstance(prizes, (list, tuple)) or len(prizes) > 50:
+        raise ValidationError("The prizes must be a list of 50 at most.", "prizes")
+    pool = []
+    for p in prizes:
+        if not isinstance(p, dict) or not isinstance(p.get("name"), str) or not p["name"].strip():
+            raise ValidationError("Each prize needs a name and what it cost you.", "prizes")
+        pool.append({"name": " ".join(p["name"].split())[:120],
+                     "cost_cents": _cents(p.get("cost_cents"), f"What {p['name']} cost you", "prizes")})
+    rc = lambda x: int(math.floor(x + 0.5))  # noqa: E731
+    per_buyer = s["sales_per_buyer"]
+    ship_each = (f.seller_shipping_cents + f.supplies_cents) / per_buyer
+    notes = []
+    for x in rows:
+        if x["price_cents"] is not None:
+            x["price_from"] = "yours"
+            continue
+        goal = x["paid_cents"] * (10000 + s["target_bps"]) / 10000 + ship_each
+        ok = lambda p: p - _avg_order_fees(p, f, per_buyer) >= goal  # noqa: E731
+        hi = 100
+        while not ok(hi) and hi <= MAX_CENTS:
+            hi *= 2
+        if hi > MAX_CENTS:
+            raise ValidationError(f"No price covers {x['name']}. Check what you paid.", "items")
+        lo = 0
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if ok(mid):
+                hi = mid
+            else:
+                lo = mid
+        x["price_cents"], x["price_from"] = _round_up(hi, 100), "suggested"
+    total = min(sum(x["qty"] for x in rows), PARTY_MAX_SALES)
+    goal_n = min(total, s["goal"] or 30)
+    priced = [{k: x[k] for k in ("name", "qty", "paid_cents", "price_cents")} for x in rows]
+    base = _party_curves(priced, [], f, s)["later"]
+    earned = base[goal_n]
+    budget = rc(earned * s["give_back_bps"] / 10000) if earned > 0 else 0
+    tiers = []
+    if goal_n < 4 or budget <= 0:
+        notes.append("Each sale has to earn something before there is anything to give back: raise the prices, or "
+                     "offer more items." if budget <= 0 else "With fewer than 4 items on offer a ladder makes no sense.")
+    else:
+        spots = []
+        for share in (2000, 5000, 7500, 10000):
+            at = max(2, rc(goal_n * share / 10000))
+            if not spots or at > spots[-1]:
+                spots.append(at)
+        left = budget
+        rule = s["discount_rule"]
+
+        def cost_of(trial):
+            return earned - _party_curves(priced, party_tiers(trial), f, s)[rule][goal_n]
+
+        for bps in (1000, 500):                              # an early discount, if it fits a third of the budget
+            trial = [{"at": spots[0], "kind": "percent", "bps": bps}]
+            c = cost_of(trial)
+            if c <= budget * 0.35:
+                tiers, left = trial, budget - c
+                break
+        rest = spots[1:] if tiers else spots
+        label = f.giveaway_label_cents if s["giveaway_ships_alone"] else 0
+        weights = [2, 3, 5, 8][:len(rest)]
+        prev = spots[0] if tiers else 0
+        for i, at in enumerate(rest):
+            allow = left * weights[i] / sum(weights[i:])
+            since = base[at] - base[prev]
+            fits = [p for p in pool if p["cost_cents"] + label <= min(allow, since)]
+            if fits:
+                p = max(fits, key=lambda q: (q["cost_cents"], q["name"]))
+                tiers.append({"at": at, "kind": "giveaway", "name": p["name"], "cost_cents": p["cost_cents"]})
+                left -= p["cost_cents"] + label
+                prev = at
+        if not pool:
+            notes.append("No prizes were picked, so only a discount is suggested. Pick packs or cards you could give "
+                         "away to get giveaway rewards.")
+        elif not any(t["kind"] == "giveaway" for t in tiers):
+            notes.append("None of the prizes fits the budget. Give back a bigger share, or pick cheaper prizes.")
+    plan = party_plan(priced, tiers, f, s)
+    return {"items": rows, "tiers": plan["tiers"], "goal": goal_n, "budget_cents": budget,
+            "earned_without_rewards_cents": earned, "notes": notes, "plan": plan, "settings": s}

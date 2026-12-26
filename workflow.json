@@ -3,6 +3,57 @@
  "about": "Whatnot rip profit calculator for Yu-Gi-Oh! packs: fees, formats, Monte Carlo risk, live mode on the phone.",
  "runs": [
   {
+   "title": "Party tab: plan a Party Purchase, send the rewards to the stream, download 1.6.0",
+   "date": "2026-12-26",
+   "summary": "One session built the Party planner and its Send to the stream button, and the party scene in the overlay project; a Codex window remade the scene's art and a second one is making more.",
+   "stages": [
+    {
+     "name": "Build",
+     "kind": "solo",
+     "sessions": [
+      {
+       "id": "478f7494",
+       "role": "Builder",
+       "start": "2026-12-24T21:00",
+       "end": "2026-12-26T01:00",
+       "did": "calc.party_plan / party_suggest / party_stream_rewards, server routes and party_send, Party screen, 17 tests, docs; party.py and the scene's wiring in Whatnot_Borders; 1.6.0 zip",
+       "outcome": "done",
+       "files": 10
+      }
+     ]
+    },
+    {
+     "name": "Art (Whatnot_Borders)",
+     "kind": "builders",
+     "sessions": [
+      {
+       "id": "codex-party-art",
+       "role": "Codex Astra: party art, round 1",
+       "start": "2026-12-25T00:30",
+       "end": "2026-12-25T16:30",
+       "did": "Six venues, 3D Kuriboh and Marshmallon, animated DJ, reward scenes in overlays/party2; approved and swapped in",
+       "outcome": "done",
+       "files": 21
+      },
+      {
+       "id": "codex-party-art-2",
+       "role": "Codex Astra: party art, round 2",
+       "start": "2026-12-25T23:30",
+       "end": "2026-12-26T01:00",
+       "did": "A much bigger cast, 3D first, preview before approval",
+       "outcome": "running",
+       "files": 0
+      }
+     ]
+    }
+   ],
+   "lessons": [
+    "Art belongs to the Codex window from the start: the first scene drawn by Claude was only a stand-in.",
+    "Detect CRLF from the file's bytes; a grep count of carriage returns was wrong and a patch found 0 matches.",
+    "Agent messaging can be switched off per project: open a new window with a prompt file instead."
+   ]
+  },
+  {
    "title": "Local add-ons: screens kept on this PC only, download 1.5.0",
    "date": "2026-12-24",
    "summary": "One session added a general hook for add-ons that live in a gitignored private folder, and a private add-on on the owner's PC; 294 public tests, 306 with the add-on; 1.5.0 zip built.",

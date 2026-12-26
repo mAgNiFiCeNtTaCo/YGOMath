@@ -4,7 +4,7 @@ Rip profit calculator for the owner's Yu-Gi-Oh! Whatnot streams: enter what the 
 see the expected profit after Whatnot's fees, its range, the chance of a loss and the break-even price; Live mode on
 the iPhone during a stream; History of real against predicted.
 
-## Where it stands (2026-12-24)
+## Where it stands (2026-12-26)
 - Built, tested and installed on the PC; a home-screen app on the iPhone. Desktop + Start menu "YGOMath" opens it in
   its own Edge app window; "Stop YGOMath" in the Start menu. PC http://127.0.0.1:5480/; phone
   https://taco.tail060b61.ts.net:5481/ through `tailscale serve` (set up 2026-12-03 with `tools\phone_setup.py`,
@@ -12,19 +12,54 @@ the iPhone during a stream; History of real against predicted.
 - Look: Millennium Vault with Home, Help, PC sidebar, phone dock, tool search and a skippable tour (`web/theme.css`), real card art per product from YGOPRODeck (chase-card strip,
   booster picture, art behind the Live profit, a card flash on each hit), app icon Pot of Greed made from the
   real card art (kept in `data/brand/`, never committed; the repo keeps a drawn gold emblem).
-- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.5.0 built and tested 2026-12-24; 1.1.1 published).
-- Tests: 294 pass in a download copy, 306 on this PC with its local add-on (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
+- Download for other PCs: `python tools\build_portable.py` -> `dist/YGOMath-<version>.zip` (1.6.0 built and tested 2026-12-26; 1.1.1 published).
+- Tests: 311 pass in a download copy, 323 on this PC with its local add-on (`python -m unittest discover -s tests`); end to end `python tests\e2e_check.py` all checks
   pass (art included); phone-size screenshots `python tests\phone_shots.py` -> `specs/shots/phone-*.png`.
 - Formats: single packs (auction / buy it now), rip til you hit (one price, and per pack), pack break (slots),
   attribute / type / archetype break, giveaways, rip and sell singles, sell sealed, bundles / mixed lots; pack
   battles, hit-or-refund and wheel games greyed out (Whatnot's rules). Compare finds formats that come close to break-even and
   says Hold or sell from 35 monthly price archives (86 sets). Pulls tab: cards ripped, sold, and against cost.
   Surprise tab: a price per pull for a Surprise Set from what its items cost, and a builder that works out the
-  rate (packs per box) from a starting price.
+  rate (packs per box) from a starting price. Party tab: a Party Purchase's rewards against what they cost, and
+  "Send to the stream", which posts the rewards to the owner's stream overlay.
 - Sources: fees from Whatnot's help pages (read 2026-12-02), pull rates for 21 products, prices from TCGCSV and
   read-only from Yugioh_NewsBot's database. All in RESEARCH.md with URLs and dates.
 
 ## Log
+### 2026-12-26: Party tab (plan a Party Purchase, send the rewards to the stream), download 1.6.0
+Work of 2026-12-24 to 2026-12-26, one session; the stream side lives in Whatnot_Borders (not committed there, see below).
+- **Party tab** (new screen after Surprise): the items on offer (a batch's cost or a typed cost, Buy It Now price,
+  how many), the rewards (at N sales: percent off, dollars off, coupon, giveaway with its prize cost and label), and
+  the answer: profit after fees if the party stops at each reward and at every count between, the worst stopping
+  point, and where it loses money. `calc.party_plan`, `calc.party_suggest` (a ladder of rewards that each cost less
+  than the profit earned since the one before, from a give-back share), saved as setting `party`; routes
+  `GET/PUT /api/party`, `POST /api/party/suggest`.
+- **Send to the stream**: a button on the Rewards card posts the rewards (label and prize name only, no costs:
+  `calc.party_stream_rewards`) to the overlay at 127.0.0.1:7790 (`server.party_send`, `POST /api/party/send`). It
+  says so plainly when the overlay is off. Only tested against a stand-in overlay, not pressed against the real one.
+- **Not confirmed** (Whatnot's help pages answered 403, the seller video would not load; owner has no beta access):
+  whether a discount reaches earlier party buyers, who pays for it, fees on discounted sales, whether orders mark
+  party sales. The planner has a setting for the discount rule and shows the worse case first. RESEARCH.md has the
+  table with dates.
+- **Stream side (Whatnot_Borders, the owner chose to build in both)**: `party.py`, routes in `serve.py`, a Party tab
+  in the launcher, a hook in `alerts.py` that counts paid orders while a party runs and shows a Now selling line,
+  `overlays/party.html`, 80 checks in `tools/test_party.py`. The OBS source "Shadow Realm Party" was added to the
+  Live scene of all six collections (2026-12-25), each with its own skin (2026-12-25, backups `.bak-party-skin`).
+  Those files are NOT committed: that project holds another session's unfinished work in the same files.
+- **Art** (owner's rules, in memory and CLAUDE.md): imagery uses the official art in Whatnot_Borders'
+  `data/arena/art` and `cards` (2026-12-24); artwork and animation are made by the Codex window on GPT-6.3-Astra,
+  Claude does logic, brief, review and saving (2026-12-25). My first scene was a stand-in; Codex remade it (six
+  venues, 3D Kuriboh and Marshmallon, animated DJ, reward scenes), the owner approved, it was swapped in on
+  2026-12-25 (80 checks, 60 fps with 30 buyers in a test browser; OBS not measured). Round 2 (a much bigger cast,
+  3D first, preview before approval) is running in the window "Codex: party art round 2", brief
+  `Whatnot_Borders/specs/party-art-brief-2-2026-12-25.md`.
+- Tests: 323 on this PC (17 new in `tests/test_party.py`), 311 in the download copy; `e2e_check.py` all passed;
+  `dist/YGOMath-1.6.0.zip` built and tested. Page shell v17.
+- Resources 2026-12-26 14:55: YGOMath 1 process, CPU 0%, RAM 23 MB, ports 5480 5481, disk 377 MB; whole PC CPU 34% of 32 threads, RAM 30.9 of 64 GB, GPU 9%.
+- Open: restart YGOMath so it reports 1.6.0 (the running copy has the same code, started as 1.5.0); press Send to
+  the stream once against the real overlay; a `mock.js` entry for the Party screen; reading rewards off the Whatnot
+  show page waits for the owner's first real party; round 2 art review, tests and swap-in after the owner's yes;
+  commit the stream side in Whatnot_Borders together with its own session.
 ### 2026-12-24: local add-ons (screens kept on this PC only), download 1.5.0
 - **Why:** the owner asked for a feature of another of their apps inside YGOMath, kept on this PC only (asked
   2026-12-24: never on GitHub, never in the download). So the shared files got a general hook and nothing else;

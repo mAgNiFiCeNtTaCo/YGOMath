@@ -85,6 +85,24 @@ market price, unlike packs opened live; the owner replaces it with their own pri
 points (rules in the Show Notes, product on camera, opened in the same show, every buyer gets at least one card,
 no wheels) come from the Card Breaks Policy row in section 2.
 
+### Party Purchase (beta, read 2026-12-24)
+Sources: [How Party Purchase works](https://help.whatnot.com/hc/en-us/articles/47808284488973-How-Party-Purchase-works)
+and [Party Purchase Terms & Conditions](https://help.whatnot.com/hc/en-us/articles/47940655712141). Both pages
+answered 403 to a fetch on 2026-12-24, so the lines below come from search summaries of them, and from the owner's
+account of Whatnot's seller video ("Party Purchase Guide on Whatnot Seller Hub", which would not load either).
+
+| What | Value | Confirmed |
+|---|---|---|
+| Who has it | A beta for selected sellers, with a waitlist. Buyers on the web can't join | From the summaries |
+| What takes part | Buy It Now items the seller picks, with a goal and a time limit (1 to 3 minutes suggested) | From the summaries |
+| Rewards | Dollars or percent off, coupons, giveaways; in tiers that unlock as sales add up (owner's account) | Partly |
+| A purchase when nothing unlocks | Still goes through at the list price | From the summaries |
+| Several discounts | They do not add together | From the summaries |
+| Does a discount reach buyers from before it unlocked? | **Not confirmed.** The Party screen works out both cases | No |
+| Who pays for a discount or coupon | **Not confirmed.** Counted as the seller's | No |
+| Fees on a discounted sale | **Not confirmed.** Counted on the lower price | No |
+| A tier giveaway | Prize plus label, as any giveaway (see the Giveaways row above) | By analogy |
+
 ## 3. Pull rates
 
 Konami **publishes no odds for core booster sets**. Official odds exist only for the Rarity Collection /
@@ -150,6 +168,8 @@ pack sold live = 100% / 130% / 150% of (box market / packs per box) for low / ty
 the real numbers from the user's own shows.
 
 ## 5. Open questions for the user (from Seller Hub, a few minutes each)
+0. Party Purchase, once you have it: does a discount go back to buyers from before it unlocked, and does the order
+   list show which sales were party sales?
 1. Two orders from one buyer in one show: does each show its own $0.30? (Expected: yes.)
 2. One past giveaway in the Ledger: what was the label charge, envelope or package?
 3. The current commission tier shown on the Seller Hub home page.

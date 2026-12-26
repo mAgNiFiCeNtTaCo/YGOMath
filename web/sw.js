@@ -3,9 +3,9 @@
    - Card art (/art/...) is kept once fetched: a picture's name never changes its content.
    - The API (/api/...) and the page itself always go to the PC: live numbers are never stored on the phone. */
 'use strict';
-var SHELL = 'ygomath-shell-v15';
+var SHELL = 'ygomath-shell-v17';
 var ART = 'ygomath-art-v1';
-var SHELL_FILES = ['/app.css', '/theme.css', '/app.js?v=15', '/app.css?v=15', '/theme.css?v=15', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest'];
+var SHELL_FILES = ['/app.css', '/theme.css', '/app.js?v=17', '/app.css?v=17', '/theme.css?v=17', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(SHELL).then(function (c) {

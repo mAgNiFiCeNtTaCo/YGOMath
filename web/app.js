@@ -5,8 +5,8 @@
   'use strict';
 
   var MOCK = /[?&]mock=1/.test(location.search);
-  var TABS = ['home', 'inventory', 'plan', 'compare', 'surprise', 'live', 'pulls', 'history', 'settings', 'help'];
-  var KEYS = TABS.slice(0, 9);   // Alt + 1 to 9: the built-in screens, whatever a local add-on adds
+  var TABS = ['home', 'inventory', 'plan', 'compare', 'surprise', 'party', 'live', 'pulls', 'history', 'settings', 'help'];
+  var KEYS = TABS.filter(function (t) { return t !== 'party'; }).slice(0, 9);   // Alt + 1 to 9: the built-in screens, whatever a local add-on adds
   var S = {
     state: null, tab: null,
     plan: { batchId: null, formatId: null, form: null, result: null },
@@ -761,6 +761,7 @@
     plan: ['Plan a rip', 'M5 3H19V21H5Z M9 8H15 M9 12H15 M9 16H12'],
     compare: ['Compare', 'M3 21H21 M5 17V10H8V17 M11 17V4H14V17 M17 17V8H20V17'],
     surprise: ['Surprise Sets', 'M3 10H21V6H3Z M5 10V21H19V10 M12 6V21 M12 6C4 7 5 0 9 2Q11 3 12 6C20 7 19 0 15 2Q13 3 12 6'],
+    party: ['Party Purchase', 'M4 21 9 8 17 16Z M9 8 6.5 14.5 M14 3V6 M12.5 4.5H15.5 M19 8V10 M18 9H20 M18 3 16 5 M21 13 19 14'],
     live: ['Live show', 'M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M7 7Q2 12 7 17 M17 7Q22 12 17 17 M4 4Q-3 12 4 20 M20 4Q27 12 20 20'],
     pulls: ['Pulls', 'M8 3H21V19H8Z M4 6V22H17 M14.5 6 16 9.5 19 11 16 12.5 14.5 16 13 12.5 10 11 13 9.5Z'],
     history: ['History', 'M3 11A9 9 0 1 1 4.5 17 M3 5V11H9 M12 7V12L16 14'],
@@ -829,6 +830,7 @@
     ['Pull rates', 'settings', '#odds'], ['Phone setup', 'settings', '#phone-setup'],
     ['Whatnot fees', 'settings', '#fees'], ['Find a card', 'pulls', '.pulls-add'],
     ['Add to a Surprise Set', 'surprise', '#set-add'], ['Build from a starting price', 'surprise', '#set-build'],
+    ['Plan a Party Purchase', 'party', '#party-items'], ['Suggest party rewards', 'party', '#party-idea'],
     ['Session details and CSV', 'history'], ['Giveaways and refunds', 'live']
   ];
   function dialog(title, done) {
@@ -2916,7 +2918,281 @@
     api('GET', '/api/surprise').then(function (v) { if (S.tab !== 'surprise') return; surpriseState.view = v; draw(); }, function (e) { retry(box, e, renderSurprise); });
   }
 
-  var RENDER = { home: renderHome, help: renderHelp, surprise: renderSurprise, inventory: function () { renderInventory(); }, plan: renderPlan, compare: renderCompare, live: renderLive, pulls: renderPulls, history: renderHistory, settings: renderSettings };
+  // ---- Party: a Party Purchase planned from what its items and rewards cost
+  var partyState = { view: null, idea: null };
+  function renderParty() {
+    var root = clear($('#tab-party'));
+    root.appendChild(el('h2', { text: 'Party Purchase' }));
+    root.appendChild(el('p', { class: 'lead', text: 'List the Buy It Now items for the party and the rewards that unlock as sales add up. YGOMath shows your profit after Whatnot\'s fees wherever the party stops, so the rewards never cost more than the party earns.' }));
+    add(root, el('div', { class: 'tools' },
+      action('Add items', 'plus', function () { focusOn($('#party-items')); }, 'btn small'),
+      action('Suggest a plan', 'party', function () { focusOn($('#party-idea')); }, 'btn small')));
+    var box = el('div', { class: 'set-layout' }, el('p', { class: 'loading', text: 'Opening your party…' })), err = el('p', { class: 'err', role: 'alert' });
+    root.appendChild(err);
+    root.appendChild(box);
+
+    function save(change, done) {
+      api('PUT', '/api/party', change).then(function (v) { partyState.view = v; draw(); if (done) done(); }, function (e) { toast(errText(e), true); });
+    }
+    function items() { return (partyState.view.party.items || []).map(function (x) { return { name: x.name, qty: x.qty, paid_cents: x.paid_cents, price_cents: x.price_cents }; }); }
+    function tiers() { return (partyState.view.party.tiers || []).map(function (t) { var o = {}; ['at', 'kind', 'bps', 'cents', 'name', 'cost_cents'].forEach(function (k) { if (t[k] != null) o[k] = t[k]; }); return o; }); }
+    function signed(c) { return (c > 0 ? '+' : '') + money(c); }
+    function numIn(cls, label, value, mode, ph) { return el('input', { type: 'text', inputmode: mode || 'decimal', class: cls, 'aria-label': label, value: value == null ? '' : value, placeholder: ph || '' }); }
+    function inl(label, input) { return el('label', { class: 'inl' }, el('span', { text: label }), input); }
+    function row(a, b, cls) { return el('tr', cls ? { class: cls } : {}, el('th', { text: a }), el('td', { class: 'n', text: b })); }
+    function ruleWords(rule) { return rule === 'all' ? 'every party purchase gets the discount' : 'only purchases after it unlocks get the discount'; }
+
+    function draw() {
+      clear(box);
+      var v = partyState.view, st = v.party, r = v.result;
+      if ((r.items || []).length) box.appendChild(resultCard(r));
+      else box.appendChild(el('div', { class: 'card empty' }, icon('party'), el('h3', { text: 'No party planned yet' }),
+        el('p', { text: 'Add what you will sell, then the rewards. Or let YGOMath suggest prices and rewards from your inventory.' }),
+        action('Add the first item', 'plus', function () { focusOn($('#party-items')); }, 'btn primary')));
+      box.appendChild(itemsCard(v, r));
+      box.appendChild(tiersCard(v, r));
+      box.appendChild(ideaCard(v));
+      box.appendChild(settingsCard(st));
+      box.appendChild(notesCard(r));
+    }
+
+    function resultCard(r) {
+      var res = r.result, oth = r.result_other;
+      var c = el('div', { class: 'card pulls-total' },
+        el('span', { class: 'label', text: 'All ' + num(r.sales_max) + ' sold' }),
+        el('div', { class: 'big', text: signed(res.full_cents) }),
+        el('p', { class: 'sset-text', text: r.text }));
+      (r.warnings || []).forEach(function (w) { c.appendChild(el('p', { class: 'warn-line', text: w })); });
+      var be = r.break_even || {};
+      c.appendChild(el('table', { class: 'tbl' }, el('tbody', {},
+        row('Range over every stopping point', money(res.worst_cents) + ' to ' + money(res.best_cents)),
+        row('Lowest point', money(res.worst_cents) + ' at ' + num(res.worst_at) + (res.worst_at === 1 ? ' sale' : ' sales')),
+        row('Stopping points that lose money', res.loss_stops ? num(res.loss_stops) + ' of ' + num(r.sales_max) : 'none'),
+        row('One sale earns', money(r.per_sale.profit_cents) + ' (' + money(r.per_sale.profit_all_unlocked_cents) + ' with every discount unlocked)'),
+        row('The rewards cost you', money(r.rewards_cost_full_cents) + (isNum(r.give_back_bps) ? ' (' + pct(r.give_back_bps) + ' of the profit)' : '')),
+        row('Break-even: your prices at', be.bps == null ? 'none' : pct(be.bps) + ((be.prices_cents || []).length === 1 ? ' (' + money(be.prices_cents[0]) + ')' : '')),
+        row('Never below zero: your prices at', be.safe_bps == null ? 'none' : pct(be.safe_bps) + ((be.safe_prices_cents || []).length === 1 ? ' (' + money(be.safe_prices_cents[0]) + ')' : '')),
+        row('If ' + ruleWords(r.other_rule), signed(oth.full_cents) + ' sold out, lowest ' + money(oth.worst_cents), 'subrow'))));
+      c.appendChild(el('p', { class: 'help', text: 'How many will buy is not known, so there is no chance of a loss to show: the table below is what you make if the party stops at that many sales.' }));
+      var t = el('table', { class: 'tbl' }, el('thead', {}, el('tr', {}, el('th', { text: 'Party stops at' }), el('th', { class: 'n', text: 'Rewards cost' }), el('th', { class: 'n', text: 'Your profit' }))));
+      var tb = el('tbody');
+      (r.stops || []).forEach(function (s) {
+        var tier = s.tier != null ? r.tiers[s.tier] : null;
+        tb.appendChild(el('tr', tier ? { class: 'head' } : {},
+          el('th', {}, num(s.sales) + (s.sales === 1 ? ' sale' : ' sales'), tier ? el('span', { class: 'sub', text: 'unlocks ' + tier.label }) : null),
+          el('td', { class: 'n', text: s.rewards_cents ? '-' + money(s.rewards_cents) : '—' }),
+          el('td', { class: 'n' + (s.profit_cents < 0 ? ' neg' : ''), text: signed(s.profit_cents) })));
+      });
+      t.appendChild(tb); c.appendChild(t);
+      return c;
+    }
+
+    function itemsCard(v, r) {
+      var bs = v.sources.batches || [], list = r.items || [];
+      var c = el('div', { class: 'card pulls-add sset-add', id: 'party-items' }, el('h3', { text: 'Buy It Now items in the party' }));
+      list.forEach(function (x, i) {
+        c.appendChild(el('div', { class: 'bulkrow' }, el('span', { text: num(x.qty) + ' x ' + x.name + ': cost you ' + money(x.paid_cents) + ', Buy It Now ' + money(x.price_cents) }),
+          el('button', { class: 'btn small', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + x.name, onclick: function () { var l = items(); l.splice(i, 1); save({ items: l }); } })));
+      });
+      var src = el('select', { 'aria-label': 'What to sell' });
+      bs.forEach(function (b) {
+        src.appendChild(el('option', { value: 'p' + b.id, text: b.name + ' pack (cost you ' + money(b.cost_per_pack_cents) + ', ' + num(b.packs_left) + ' left)' }));
+        if (b.unit) src.appendChild(el('option', { value: 'b' + b.id, text: b.name + ' ' + b.unit + ' (cost you ' + money(b.cost_per_box_cents) + ')' }));
+      });
+      src.appendChild(el('option', { value: 'other', text: 'Something else' }));
+      var nm = el('input', { type: 'text', placeholder: 'Name, like a single card or a bundle', 'aria-label': 'Item name' }), paid = numIn('num-m', 'What one cost you', '', 'decimal', '0.00');
+      var other = el('div', {}, nm, el('div', { class: 'bulkrow' }, inl('Cost you each $', paid)));
+      var q = numIn('num-s', 'How many on offer', '20', 'numeric'), pr = numIn('num-m', 'Buy It Now price', '', 'decimal', '0.00');
+      function show() { other.hidden = src.value !== 'other'; }
+      src.onchange = show;
+      c.appendChild(el('span', { class: 'label', text: list.length ? 'Add another' : 'What will you sell?' }));
+      c.appendChild(src); c.appendChild(other);
+      c.appendChild(el('div', { class: 'bulkrow' }, inl('How many', q), inl('Buy It Now $', pr), el('button', { class: 'btn small', type: 'button', text: 'Add item', onclick: function () {
+        var it = pickItem(bs, src, nm, paid); if (!it) return;
+        var n = parseWhole(q.value), p = parseMoney(pr.value);
+        if (n.msg || !(n.value >= 1)) { toast('How many: a whole number.', true); return; }
+        if (!pr.value.trim() || p.msg || !(p.value >= 1)) { toast('Type the Buy It Now price, like 5.00. Not sure? Use Suggest a plan below.', true); return; }
+        var l = items(); l.push({ name: it.name, qty: n.value, paid_cents: it.paid_cents, price_cents: p.value });
+        save({ items: l }, function () { toast('Added ' + n.value + ' x ' + it.name + '.'); });
+      } })));
+      show();
+      return c;
+    }
+    function pickItem(bs, src, nm, paid) {
+      if (src.value === 'other') {
+        var m = parseMoney(paid.value);
+        if (!nm.value.trim()) { toast('Give the item a name.', true); return null; }
+        if (!paid.value.trim() || m.msg) { toast('Type what one cost you, like 2.50 (0 if it was free).', true); return null; }
+        return { name: nm.value.trim(), paid_cents: m.value };
+      }
+      var b = bs.filter(function (x) { return String(x.id) === src.value.slice(1); })[0];
+      if (!b) return null;
+      return src.value.charAt(0) === 'b' ? { name: b.name + ' ' + b.unit, paid_cents: b.cost_per_box_cents } : { name: b.name + ' pack', paid_cents: b.cost_per_pack_cents };
+    }
+
+    function tiersCard(v, r) {
+      var bs = v.sources.batches || [], list = r.tiers || [];
+      var c = el('div', { class: 'card pulls-add sset-add', id: 'party-tiers' }, el('h3', { text: 'Rewards' }));
+      if (!list.length) c.appendChild(el('p', { class: 'help', text: 'No rewards yet. Whatnot suggests an easy first one, so the party gets going.' }));
+      list.forEach(function (t, i) {
+        c.appendChild(el('div', { class: 'bulkrow' }, el('span', { text: 'At ' + num(t.at) + ' sales: ' + t.label + (t.kind === 'giveaway' ? ' (cost you ' + money(t.cost_cents) + ')' : '') }),
+          el('button', { class: 'btn small', type: 'button', text: 'Remove', 'aria-label': 'Remove the reward at ' + t.at + ' sales', onclick: function () { var l = tiers(); l.splice(i, 1); save({ tiers: l }); } })));
+      });
+      var at = numIn('num-s', 'Sales that unlock it', '', 'numeric', '10');
+      var kind = el('select', { 'aria-label': 'Kind of reward' });
+      [['percent', 'Percent off'], ['dollars', 'Dollars off'], ['coupon', 'Coupon for later'], ['giveaway', 'Giveaway']].forEach(function (k) { kind.appendChild(el('option', { value: k[0], text: k[1] })); });
+      var val = numIn('num-m', 'Amount', '', 'decimal', '5'), valLab = el('span', { text: 'Percent' });
+      var prize = el('select', { 'aria-label': 'Prize' });
+      bs.forEach(function (b) {
+        prize.appendChild(el('option', { value: 'p' + b.id, text: b.name + ' pack (cost you ' + money(b.cost_per_pack_cents) + ')' }));
+        if (b.unit) prize.appendChild(el('option', { value: 'b' + b.id, text: b.name + ' ' + b.unit + ' (cost you ' + money(b.cost_per_box_cents) + ')' }));
+      });
+      prize.appendChild(el('option', { value: 'other', text: 'Something else' }));
+      var pn = el('input', { type: 'text', placeholder: 'Prize, like a holo card', 'aria-label': 'Prize name' }), pc = numIn('num-m', 'What the prize cost you', '', 'decimal', '0.00');
+      var pOther = el('div', {}, pn, el('div', { class: 'bulkrow' }, inl('Cost you $', pc)));
+      var valRow = el('label', { class: 'inl' }, valLab, val), prizeBox = el('div', {}, prize, pOther);
+      function show() {
+        var g = kind.value === 'giveaway';
+        valRow.hidden = g; prizeBox.hidden = !g; pOther.hidden = prize.value !== 'other';
+        valLab.textContent = kind.value === 'percent' ? 'Percent' : 'Amount $';
+        val.placeholder = kind.value === 'percent' ? '5' : '1.00';
+      }
+      kind.onchange = prize.onchange = show;
+      c.appendChild(el('span', { class: 'label', text: 'Add a reward' }));
+      c.appendChild(el('div', { class: 'bulkrow' }, inl('Unlocks at sale', at), kind, valRow));
+      c.appendChild(prizeBox);
+      c.appendChild(el('button', { class: 'btn small', type: 'button', text: 'Add reward', onclick: function () {
+        var n = parseWhole(at.value), t = { kind: kind.value };
+        if (n.msg || !(n.value >= 1)) { toast('Type the number of sales that unlocks it, like 10.', true); return; }
+        t.at = n.value;
+        if (kind.value === 'percent') {
+          var p = parseFloat(val.value); if (!(p > 0 && p <= 90)) { toast('Percent off: a number from 1 to 90.', true); return; }
+          t.bps = Math.round(p * 100);
+        } else if (kind.value === 'giveaway') {
+          var it = pickItem(bs, prize, pn, pc); if (!it) return;
+          t.name = it.name; t.cost_cents = it.paid_cents;
+        } else {
+          var m = parseMoney(val.value); if (!val.value.trim() || m.msg || !(m.value >= 1)) { toast('Type the amount, like 1.00.', true); return; }
+          t.cents = m.value;
+        }
+        var l = tiers(); l.push(t);
+        save({ tiers: l }, function () { toast('Reward added.'); });
+      } }));
+      c.appendChild(el('p', { class: 'help', text: 'A giveaway is run with Whatnot\'s own giveaway tool when its number is reached. It costs you the prize and its shipping label.' }));
+      if (list.length) {
+        c.appendChild(el('span', { class: 'label', text: 'On stream' }));
+        c.appendChild(el('button', { class: 'btn small', type: 'button', text: 'Send to the stream', onclick: function () {
+          api('POST', '/api/party/send', {}).then(function (r) { toast(r.sent + (r.sent === 1 ? ' reward' : ' rewards') + ' sent to the party scene.'); }, function (e) { toast(errText(e), true); });
+        } }));
+        c.appendChild(el('p', { class: 'help', text: 'Puts these rewards in the stream overlay\'s party scene on this PC, so you type them once. Only the unlock numbers and the reward names go over, never what anything cost you. A party already running keeps its rewards.' }));
+      }
+      show();
+      return c;
+    }
+
+    function ideaCard(v) {
+      var bs = v.sources.batches || [], st = v.party;
+      var c = el('div', { class: 'card pulls-add sset-add', id: 'party-idea' }, el('h3', { text: 'Suggest prices and rewards' }));
+      c.appendChild(el('p', { class: 'help', text: 'YGOMath prices the item for the profit you want, then builds a ladder of rewards that gives back the share of the profit you choose. No giveaway costs more than the party earned since the reward before it.' }));
+      var src = el('select', { 'aria-label': 'What to sell' });
+      if ((st.items || []).length) src.appendChild(el('option', { value: 'mine', text: 'The items above, at my prices' }));
+      bs.forEach(function (b) { src.appendChild(el('option', { value: 'p' + b.id, text: b.name + ' packs (cost you ' + money(b.cost_per_pack_cents) + ' each)' })); });
+      var q = numIn('num-s', 'How many on offer', '30', 'numeric'), goal = numIn('num-s', 'Sales you hope for', st.goal || '', 'numeric', '30');
+      var want = numIn('num-s', 'Profit you want, percent of cost', String(Math.round(st.target_bps / 100)), 'numeric'), back = numIn('num-s', 'Share of the profit to give back, percent', String(Math.round(st.give_back_bps / 100)), 'numeric');
+      var qRow = inl('How many', q);
+      src.onchange = function () { qRow.hidden = src.value === 'mine'; };
+      src.onchange();
+      c.appendChild(src);
+      c.appendChild(el('div', { class: 'bulkrow' }, qRow, inl('Sales you hope for', goal)));
+      c.appendChild(el('div', { class: 'bulkrow' }, inl('Profit wanted %', want), inl('Give back %', back)));
+      c.appendChild(el('span', { class: 'label', text: 'Prizes you could give away' }));
+      var checks = [];
+      bs.forEach(function (b) {
+        [['pack', b.cost_per_pack_cents, true], [b.unit, b.cost_per_box_cents, false]].forEach(function (k) {
+          if (!k[0] || !isNum(k[1])) return;
+          var cb = el('input', { type: 'checkbox' }); cb.checked = k[2];
+          checks.push({ cb: cb, name: b.name + ' ' + k[0], cost: k[1] });
+          c.appendChild(el('label', { class: 'inl' }, cb, el('span', { text: b.name + ' ' + k[0] + ' (cost you ' + money(k[1]) + ')' })));
+        });
+      });
+      if (!checks.length) c.appendChild(el('p', { class: 'help', text: 'Add a batch in Inventory to pick prizes from it.' }));
+      var out = el('div'), e = el('p', { class: 'err', role: 'alert' });
+      c.appendChild(el('button', { class: 'btn primary', type: 'button', text: 'Suggest a plan', onclick: function () {
+        e.textContent = '';
+        var w = parseWhole(want.value), g = parseWhole(back.value), gl = goal.value.trim() ? parseWhole(goal.value) : { value: null }, its;
+        if (w.msg || w.empty || w.value > 1000) { e.textContent = 'Profit wanted: a whole percent, 0 to 1000.'; return; }
+        if (g.msg || g.empty || g.value > 100) { e.textContent = 'Give back: a whole percent, 0 to 100.'; return; }
+        if (gl.msg || (gl.value != null && gl.value < 2)) { e.textContent = 'Sales you hope for: 2 or more, or leave it empty.'; return; }
+        if (src.value === 'mine') its = items();
+        else {
+          var n = parseWhole(q.value); if (n.msg || !(n.value >= 1)) { e.textContent = 'How many: a whole number.'; return; }
+          var b = bs.filter(function (x) { return String(x.id) === src.value.slice(1); })[0];
+          if (!b) { e.textContent = 'Pick what to sell.'; return; }
+          its = [{ name: b.name + ' pack', qty: n.value, paid_cents: b.cost_per_pack_cents }];
+        }
+        var prizes = checks.filter(function (k) { return k.cb.checked; }).map(function (k) { return { name: k.name, cost_cents: k.cost }; });
+        clear(out).appendChild(el('p', { class: 'loading', text: 'Working it out…' }));
+        api('POST', '/api/party/suggest', { items: its, prizes: prizes, target_bps: w.value * 100, give_back_bps: g.value * 100, goal: gl.value }).then(showIdea, function (er) { clear(out); e.textContent = errText(er); });
+      } }));
+      c.appendChild(e); c.appendChild(out);
+      function showIdea(res) {
+        clear(out);
+        var tb = el('tbody');
+        res.items.forEach(function (x) { tb.appendChild(row(num(x.qty) + ' x ' + x.name, 'Buy It Now ' + money(x.price_cents) + (x.price_from === 'suggested' ? ' (suggested)' : ''))); });
+        res.tiers.forEach(function (t) { tb.appendChild(row('At ' + num(t.at) + ' sales', t.label + (t.kind === 'giveaway' ? ' (' + money(t.cost_cents) + ')' : ''))); });
+        tb.appendChild(row('Earned at ' + num(res.goal) + ' sales with no rewards', money(res.earned_without_rewards_cents)));
+        tb.appendChild(row('Budget for rewards', money(res.budget_cents)));
+        out.appendChild(el('table', { class: 'tbl' }, tb));
+        out.appendChild(el('p', { class: 'sset-text', text: res.plan.text }));
+        (res.notes || []).concat(res.plan.warnings || []).forEach(function (n) { out.appendChild(el('p', { class: 'warn-line', text: n })); });
+        out.appendChild(el('button', { class: 'btn small', type: 'button', text: 'Use this plan', onclick: function () {
+          if ((partyState.view.party.items || []).length && src.value !== 'mine' && !window.confirm('Replace the party you have now with this one?')) return;
+          save({ items: res.items.map(function (x) { return { name: x.name, qty: x.qty, paid_cents: x.paid_cents, price_cents: x.price_cents }; }),
+            tiers: res.tiers.map(function (t) { var o = {}; ['at', 'kind', 'bps', 'cents', 'name', 'cost_cents'].forEach(function (k) { if (t[k] != null) o[k] = t[k]; }); return o; }),
+            target_bps: res.settings.target_bps, give_back_bps: res.settings.give_back_bps, goal: res.settings.goal }, function () { toast('Plan saved.'); window.scrollTo(0, 0); });
+        } }));
+      }
+      return c;
+    }
+
+    function settingsCard(st) {
+      var c = el('div', { class: 'card pulls-add sset-add' }, el('h3', { text: 'How it is counted' }));
+      var rule = el('select', { 'aria-label': 'Who gets a discount' });
+      [['later', 'Only purchases after it unlocks'], ['all', 'Every party purchase']].forEach(function (k) { rule.appendChild(el('option', { value: k[0], text: k[1] })); });
+      rule.value = st.discount_rule;
+      var per = numIn('num-s', 'Purchases per buyer', String(st.sales_per_buyer), 'decimal'), use = numIn('num-s', 'Share of coupons used, percent', String(Math.round(st.coupon_use_bps / 100)), 'numeric');
+      var alone = el('input', { type: 'checkbox' }); alone.checked = !!st.giveaway_ships_alone;
+      var e = el('p', { class: 'err', role: 'alert' });
+      c.appendChild(el('span', { class: 'label', text: 'Who gets a discount' })); c.appendChild(rule);
+      c.appendChild(el('div', { class: 'bulkrow' }, inl('Purchases per buyer', per), inl('Coupons used %', use)));
+      c.appendChild(el('label', { class: 'inl' }, alone, el('span', { text: 'A giveaway prize ships alone (you pay its label)' })));
+      c.appendChild(el('button', { class: 'btn small', type: 'button', text: 'Save', onclick: function () {
+        e.textContent = '';
+        var pb = parseFloat(per.value), u = parseWhole(use.value);
+        if (!(pb >= 1)) { e.textContent = 'Purchases per buyer: 1 or more (1.5 is fine).'; return; }
+        if (u.msg || u.empty || u.value > 100) { e.textContent = 'Coupons used: a whole percent, 0 to 100.'; return; }
+        save({ discount_rule: rule.value, sales_per_buyer: pb, coupon_use_bps: u.value * 100, giveaway_ships_alone: alone.checked }, function () { toast('Saved.'); });
+      } }));
+      c.appendChild(e);
+      c.appendChild(el('p', { class: 'help', text: 'Whatnot has not said whether a discount also goes to buyers from before it unlocked, so the result shows the other case too. A buyer who takes several pays shipping once, so Whatnot\'s cut per sale is a little lower.' }));
+      return c;
+    }
+
+    function notesCard(r) {
+      var c = el('div', { class: 'card' }, el('h3', { text: 'What is known about Party Purchase' }));
+      var ul = el('ul', { class: 'sset-rules' });
+      (r.notes || []).forEach(function (n) { ul.appendChild(el('li', { text: n })); });
+      c.appendChild(ul);
+      c.appendChild(el('p', { class: 'help' }, el('a', { href: r.help_url, target: '_blank', rel: 'noopener', text: 'How Party Purchase works' }), ' and ',
+        el('a', { href: r.terms_url, target: '_blank', rel: 'noopener', text: 'its terms' }), ' on Whatnot\'s help site.'));
+      return c;
+    }
+
+    if (partyState.view) draw();
+    api('GET', '/api/party').then(function (v) { if (S.tab !== 'party') return; partyState.view = v; draw(); }, function (e) { clear(box); err.textContent = errText(e); });
+  }
+
+  var RENDER = { home: renderHome, help: renderHelp, surprise: renderSurprise, party: renderParty, inventory: function () { renderInventory(); }, plan: renderPlan, compare: renderCompare, live: renderLive, pulls: renderPulls, history: renderHistory, settings: renderSettings };
 
   /* ---------- local add-ons ---------- */
   // Screens kept on this PC only (the server's add-on hook). A copy without any shows none; the phone never does.

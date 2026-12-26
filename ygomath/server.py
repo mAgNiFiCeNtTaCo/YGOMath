@@ -40,7 +40,9 @@ import sys
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
+import urllib.request
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -813,6 +815,7 @@ def _brief(r):
 # Pulls: cards already ripped and what they'd bring as singles
 # ---------------------------------------------------------------------------------------------
 PULLS_SETTING = "pulls"
+PARTY_SETTING = "party"                      # {"name", "items", "tiers", + the keys of calc.PARTY_DEFAULTS}
 SURPRISE_SETTING = "surprise"                # {"name", "items", "price_cents", "target_bps", "pulls_per_buyer"}
 PULLS_COST_SETTING = "pulls_cost"            # {set code: {"batch_id", "packs"} or {"cents"}}
 SALES_LISTED = 200
@@ -1114,19 +1117,25 @@ def surprise_view(app, con):
     fees_obj = fees_for_calc(app, load_fees(app, con))
     result = plain(app.calc.surprise_set(st["items"], fees_obj, st["price_cents"], settings))
     st["target_bps"], st["pulls_per_buyer"] = result["settings"]["target_bps"], result["settings"]["pulls_per_buyer"]
-    batches = []
-    for b in db.list_batches(con):
-        v = batch_view(app, con, b, with_market=True)
-        batches.append({"id": b["id"], "name": b["name"], "set_code": b["set_code"], "packs_left": v.get("packs_left"),
-                        "cost_per_pack_cents": v.get("cost_per_pack_cents"),
-                        "market_pack_cents": v.get("market_pack_cents"),
-                        **_sealed_source(app, con, b, v)})
+    batches = batch_sources(app, con)
     cards = [{"name": r["name"], "rarity": r["rarity"], "set_code": r["set_code"], "qty": r["qty"],
               "market_cents": r.get("own_price_cents") if r.get("own_price_cents") is not None
               else r.get("market_cents")}
              for r in pulls_view(app, con)["rows"] if not r["bulk"]]
     cards.sort(key=lambda c: -(c["market_cents"] or 0))
     return {"set": st, "result": result, "sources": {"batches": batches, "pulls": cards[:200]}}
+
+
+def batch_sources(app, con):
+    """Every batch with what one pack and one sealed box of it cost: what a set or a party can be filled from."""
+    out = []
+    for b in db.list_batches(con):
+        v = batch_view(app, con, b, with_market=True)
+        out.append({"id": b["id"], "name": b["name"], "set_code": b["set_code"], "packs_left": v.get("packs_left"),
+                    "cost_per_pack_cents": v.get("cost_per_pack_cents"),
+                    "market_pack_cents": v.get("market_pack_cents"),
+                    **_sealed_source(app, con, b, v)})
+    return out
 
 
 def _sealed_source(app, con, b, v):
@@ -1194,6 +1203,99 @@ def surprise_suggest(app, con, data):
         return (0, o["pulls"]) if o else (1, 0) if r["possible"] else (2, 0)
     rows.sort(key=rank)
     return {"rows": rows, "target_bps": target}
+
+
+PARTY_KEYS = ("discount_rule", "sales_per_buyer", "coupon_use_bps", "giveaway_ships_alone", "target_bps",
+              "give_back_bps", "goal")
+
+
+def party_stored(con):
+    raw = db.get_setting(con, PARTY_SETTING, {}) or {}
+    out = {"name": raw.get("name") or "", "items": list(raw.get("items") or []), "tiers": list(raw.get("tiers") or [])}
+    out.update({k: raw.get(k) for k in PARTY_KEYS})
+    return out
+
+
+def _party_clean(data):
+    for it in data.get("items") if isinstance(data.get("items"), list) else ():
+        if isinstance(it, dict):
+            only_keys(it, {"name", "qty", "paid_cents", "price_cents"})
+    for t in data.get("tiers") if isinstance(data.get("tiers"), list) else ():
+        if isinstance(t, dict):
+            only_keys(t, {"at", "kind", "bps", "cents", "name", "cost_cents"})
+
+
+def party_view(app, con):
+    """The saved Party Purchase plan, its numbers, and the batches it can be filled from."""
+    st = party_stored(con)
+    fees_obj = fees_for_calc(app, load_fees(app, con))
+    result = plain(app.calc.party_plan(st["items"], st["tiers"], fees_obj, {k: st[k] for k in PARTY_KEYS}))
+    st.update({k: result["settings"][k] for k in PARTY_KEYS})
+    return {"party": st, "result": result, "sources": {"batches": batch_sources(app, con)}}
+
+
+def party_put(app, con, data):
+    """Saves the whole plan: {name, items: [{name, qty, paid_cents, price_cents}], tiers: [{at, kind, bps | cents |
+    name + cost_cents}], and any of PARTY_KEYS}."""
+    only_keys(data, {"name", "items", "tiers", *PARTY_KEYS})
+    _party_clean(data)
+    cur = party_stored(con)
+    cur.update(data)
+    name = cur.get("name") or ""
+    if not isinstance(name, str):
+        raise BadInput("The party's name must be text.")
+    cur["name"] = " ".join(name.split())[:80]
+    fees_obj = fees_for_calc(app, load_fees(app, con))
+    result = plain(app.calc.party_plan(cur["items"], cur["tiers"], fees_obj, {k: cur[k] for k in PARTY_KEYS}))  # checks all
+    cur["items"] = result["items"]
+    cur["tiers"] = [{k: t[k] for k in ("at", "kind", "bps", "cents", "name", "cost_cents") if t[k] is not None}
+                    for t in result["tiers"]]
+    cur.update({k: result["settings"][k] for k in PARTY_KEYS})
+    with db.tx(con):
+        db.set_setting(con, PARTY_SETTING, cur)
+    return party_view(app, con)
+
+
+# The stream overlay on this PC (another program of the owner's, if it runs): its party scene takes the rewards.
+OVERLAY_PARTY_URL = "http://127.0.0.1:7790/api/party"
+OVERLAY_OFF = ("The stream overlay is not running on this PC, so there is nowhere to send the rewards. "
+               "Start it, then send again.")
+
+
+def party_send(app, con, data):
+    """POST /api/party/send {}: the saved rewards to the overlay's party scene (this PC only, nothing leaves it).
+    Only the unlock numbers and what the stream shows are sent, never a cost."""
+    only_keys(data, set())
+    rewards = plain(app.calc.party_stream_rewards(party_stored(con)["tiers"]))
+    if not rewards:
+        raise BadInput("Add a reward first.")
+    req = urllib.request.Request(OVERLAY_PARTY_URL, data=json.dumps({"tiers": rewards}).encode("utf-8"), method="POST",
+                                 headers={"Content-Type": "application/json", "X-SRG-Hit": "1"})
+    try:
+        with urllib.request.urlopen(req, timeout=4) as r:
+            r.read()
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.loads(e.read().decode("utf-8")).get("error")
+        except (ValueError, AttributeError, UnicodeDecodeError):
+            why = None
+        if e.code == 404:
+            raise BadInput("The stream overlay on this PC has no party scene yet. Update it, then send again.")
+        raise BadInput("The stream overlay did not take the rewards: %s" % (why or "error %d" % e.code))
+    except (urllib.error.URLError, OSError):
+        raise BadInput(OVERLAY_OFF)
+    return {"sent": len(rewards), "rewards": rewards}
+
+
+def party_suggest(app, con, data):
+    """{items: [{name, qty, paid_cents, price_cents?}], prizes: [{name, cost_cents}], + any of PARTY_KEYS}: prices for
+    the items that have none and a ladder of rewards. Nothing is saved."""
+    only_keys(data, {"items", "prizes", *PARTY_KEYS})
+    _party_clean(data)
+    st = party_stored(con)
+    settings = {k: data.get(k, st[k]) for k in PARTY_KEYS}
+    fees_obj = fees_for_calc(app, load_fees(app, con))
+    return plain(app.calc.party_suggest(data.get("items"), data.get("prizes") or [], fees_obj, settings))
 
 
 def summarize(app, session, events):
@@ -1739,6 +1841,10 @@ ROUTES = [
     ("GET", r"/api/surprise", "api_surprise", False),
     ("PUT", r"/api/surprise", "api_surprise_put", False),
     ("POST", r"/api/surprise/suggest", "api_surprise_suggest", False),
+    ("GET", r"/api/party", "api_party", False),
+    ("PUT", r"/api/party", "api_party_put", False),
+    ("POST", r"/api/party/suggest", "api_party_suggest", False),
+    ("POST", r"/api/party/send", "api_party_send", False),
     ("GET", r"/api/pulls/cards", "api_pulls_cards", False),
     ("POST", r"/api/pulls", "api_pull_add", False),
     ("POST", r"/api/pulls/clear", "api_pulls_clear", False),
@@ -2099,6 +2205,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_surprise_suggest(self, con, data):
         return surprise_suggest(self.app, con, data)
+
+    def api_party(self, con, data):
+        return party_view(self.app, con)
+
+    def api_party_put(self, con, data):
+        return party_put(self.app, con, data)
+
+    def api_party_suggest(self, con, data):
+        return party_suggest(self.app, con, data)
+
+    def api_party_send(self, con, data):
+        return party_send(self.app, con, data)
 
     def api_pulls_cards(self, con, data):
         return pull_cards(self.app, con, self.qs("set_code"), self.qs("q"))

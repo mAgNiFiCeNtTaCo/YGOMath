@@ -23,7 +23,8 @@ stream; History of real against predicted. The owner is not a programmer: explai
 - `web/`: the page (vanilla JS, no libraries); `mock.js` = canned answers for `?mock=1`. Screens: Home, Inventory, Plan,
   Compare, Live, Pulls (cards already ripped: `calc.pulls_value`, table `pulls`; sold cards `pull_sales`, schema 3;
   compared with what you paid: `calc.pulls_compare`), Surprise (price a Surprise Set from item costs:
-  `calc.surprise_set`, builder `calc.surprise_mix`, saved as setting `surprise`; wheels stay greyed out), History, Settings, Help.
+  `calc.surprise_set`, builder `calc.surprise_mix`, saved as setting `surprise`; wheels stay greyed out), Party (a Party
+  Purchase's tiers of rewards against what they cost: `calc.party_plan`, `calc.party_suggest`, setting `party`; "Send to the stream" posts the rewards to the owner's stream overlay on 127.0.0.1:7790, `server.party_send`), History, Settings, Help.
   Millennium Vault navigation and the tour live in app.js. Theme variables in theme.css also style login and offline.
   Bump the shell version in sw.js and match the versioned CSS/JS URLs there and in index.html on page changes.
   Run unit, browser and portable tests separately because the test ports overlap.
@@ -38,7 +39,7 @@ stream; History of real against predicted. The owner is not a programmer: explai
 ## Commands
 - Start / stop: Desktop "YGOMath" (or `pythonw launch.pyw`), Start menu "Stop YGOMath" (`pythonw launch.pyw --stop`),
   after code changes `pythonw launch.pyw --restart` (ask the owner first: it may be in use on a stream).
-- Tests: `python -m unittest discover -s tests` (306 on this PC with its local add-on, no internet); `python tests\e2e_check.py` (real server on port
+- Tests: `python -m unittest discover -s tests` (323 on this PC with its local add-on, 311 in a download copy, no internet); `python tests\e2e_check.py` (real server on port
   5487, throwaway data folder, screenshots to `specs/shots/e2e-*.png`).
 - PC http://127.0.0.1:5480/, phone at https://<MagicDNS name>:5481/ through `tailscale serve` (listener on 127.0.0.1:5481). Test ports 5482-5489.
 
@@ -53,6 +54,12 @@ stream; History of real against predicted. The owner is not a programmer: explai
 - Artwork preference (owner, 2026-12-13). For Yu-Gi-Oh! projects, use official artwork or original fan art of
   established characters. Use the official card art available here for banners and empty states. Avoid geometric
   emblems and generic placeholder drawings. Keep ordinary icons for controls. Only show matching cards as product art.
+- Art source (owner, 2026-12-24, every project): imagery, backdrops and animated scenes use the official art in
+  `D:\ClaudeProjects\Whatnot_Borders\data\arena\art` and `...\data\arena\cards` as the source or reference; pick the
+  best fitting cards unless the owner names them, and say which were used. No paid generation (fal, Runway) before
+  the owner has seen a free local mock and said yes (the last paid backdrops were not liked and not refundable).
+- Who makes art (owner, 2026-12-25): artwork, imagery and animation are made by the Codex window (GPT-6.3-Astra)
+  from a written brief; Claude does logic, the brief, review, tests and saving. One Codex window per project.
 - Konami card art (art cache, `data/brand` icons, `specs/logo/`) never goes in the public repo: check `git status` before committing.
 - Nothing from `private/` goes public (the owner's choice, 2026-12-24): never commit it, never put it in the zip,
   never name what it holds in a public file (README, HOW_TO_USE, PROGRESS, CONTRACT, code, tests). Shared files only

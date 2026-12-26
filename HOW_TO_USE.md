@@ -142,6 +142,27 @@ A Surprise Set is a pool of items handed out at random, one listing per item, ev
   selling at the start; higher bids are extra.
 - Wheel games are not priced: Whatnot bans wheels, physical or digital.
 
+## Party tab: plan a Party Purchase
+Party Purchase is a Whatnot beta: you pick Buy It Now items, and rewards unlock for the room as sales add up.
+
+1. Under **Buy It Now items in the party**, pick a pack or box from a batch (its cost is filled in) or type something
+   else, then how many and the Buy It Now price.
+2. Under **Rewards**, add each one with the number of sales that unlocks it: percent off, dollars off, a coupon, or a
+   giveaway with its prize.
+3. Read the top card. It shows your profit with everything sold, the range over every point the party could stop
+   at, and the stopping points that lose money. The table lists each reward's sale and the one just before it: a
+   giveaway takes its whole cost at once, so the sale that unlocks it is where a party dips.
+4. **Suggest prices and rewards** does it for you: say what you sell, the profit you want and the share of the profit
+   you are willing to give back. It prices the item and builds a ladder from the prizes you tick. "Use this plan"
+   saves it.
+5. **Send to the stream** (under Rewards) puts the rewards in your stream overlay's party scene on this PC, so you
+   type them once. Only the unlock numbers and the reward names go over, never a cost. The overlay has to be running.
+
+What it can't tell you: how many people will buy. There is no chance of a loss on this screen for that reason, only
+"you lose money if it stops between these sales". Two things Whatnot has not confirmed are settings under **How it is
+counted**: whether a discount also goes to buyers from before it unlocked (both cases are shown), and whether a
+giveaway prize ships alone.
+
 ## Find a format and Hold or sell (Compare tab)
 - **Find a format** tries about 20 ways to sell the batch and lists the best by profit per pack: single packs at
   several prices, bundles of 2, 3, 5 and 10 packs, lots mixed with each of your other batches, pack breaks, rip and

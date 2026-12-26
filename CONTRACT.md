@@ -257,6 +257,23 @@ purchase, $4.47 shipping -> keeps $0.42; later purchase -> $0.57; $5 later -> $4
   fees today" button; price list with dates and manual entry; pull rates per set with source/confirmed flags.
 - Read the `dataviz` skill before drawing the chart.
 
+## Added 2026-12-24: Party screen (a Party Purchase planned from costs)
+- `calc.party_plan(items, tiers, fees, settings)`: items `[{name, qty, paid_cents, price_cents}]`, tiers `[{at, kind:
+  percent|dollars|coupon|giveaway, bps | cents | name + cost_cents}]`. Returns `result` / `result_other` (the chosen
+  discount rule and the other one: `full_cents`, `worst_cents`, `worst_at`, `best_cents`, `loss_ranges`,
+  `loss_stops`), `stops` (each reward's sale and the one before), `curve`, `per_sale`, `break_even {bps,
+  prices_cents, safe_bps, safe_prices_cents}` (a share of the entered prices), `rewards_cost_full_cents`,
+  `give_back_bps`, `notes`, `warnings`, `text`. Sales are an even blend of the items by quantity.
+- `calc.party_stream_rewards(tiers)` -> `[{at, kind, label, sub}]` (no costs); `POST /api/party/send {}` posts them as
+  `{"tiers": [...]}` to the stream overlay on this PC (`server.OVERLAY_PARTY_URL`, header `X-SRG-Hit: 1`) and answers
+  `{sent, rewards}`; 400 with a plain reason when there are no rewards, the overlay is off or it refuses them.
+- `calc.party_suggest(items, prizes, fees, settings)`: prices for items without one, and a ladder inside
+  `give_back_bps` of what `goal` sales earn with no rewards.
+- Settings (`calc.PARTY_DEFAULTS`): `discount_rule` later|all, `sales_per_buyer`, `coupon_use_bps`,
+  `giveaway_ships_alone`, `target_bps`, `give_back_bps`, `goal`.
+- `GET /api/party` -> {party, result, sources {batches}}; `PUT /api/party` saves any of name, items, tiers and the
+  settings (setting `party`); `POST /api/party/suggest` saves nothing.
+
 ## Added 2026-12-24: local add-ons
 - `ygomath/addons.py` loads what is in `private/<name>/` next to the app (gitignored, never in the zip): `routes.py`
   with `ROUTES = [(method, pattern, func)]` (pattern starts with `/api/`; `func(handler, *groups)` returns data or
